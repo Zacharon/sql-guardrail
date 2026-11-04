@@ -104,7 +104,7 @@ class OpenAICompatibleModel:
     name = "llm"
 
     def __init__(self, base_url: str | None = None, model: str | None = None,
-                 api_key: str | None = None, timeout: float = 120.0):
+                 api_key: str | None = None, timeout: float = 300.0):
         self.base_url = base_url or os.environ.get("LLM_BASE_URL")
         self.model = model or os.environ.get("LLM_MODEL")
         self.api_key = api_key or os.environ.get("LLM_API_KEY")
