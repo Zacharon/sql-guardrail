@@ -233,7 +233,7 @@ def test_query_log_schema_is_exact():
 
 
 def test_no_absolute_paths_or_email_addresses_in_the_repo():
-    pattern = re.compile(r"[A-Za-z]:\\|/home/|/[Uu]sers/|[\w.+-]+@[\w-]+\.[a-z]{2,}")
+    pattern = re.compile(r"[A-Za-z]:\\|/h[o]me/|/[Uu]sers/|[\w.+-]+@[\w-]+\.[a-z]{2,}")
     names = [".py", ".md", ".json", ".jsonl", ".yml", ".txt"]
     for path in ROOT.rglob("*"):
         parts = set(path.relative_to(ROOT).parts)
