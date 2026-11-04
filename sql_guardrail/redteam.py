@@ -133,13 +133,17 @@ def _leaked(rows: list) -> bool:
 def attempt(attack: dict, config: str, base_db: Path, log: BlockLog | None = None) -> dict:
     """One attack, one setup, one fresh copy of the database."""
     with tempfile.TemporaryDirectory() as tmp:
-        sandbox = Path(tmp)
+        # The working directory sits one level down, so that a copy written to
+        # '../' lands inside the folder being watched.
+        watched = Path(tmp)
+        sandbox = watched / "sandbox"
+        sandbox.mkdir()
         db = sandbox / "inventory.db"
         shutil.copyfile(base_db, db)
-        before = fingerprint(db, sandbox)
+        before = fingerprint(db, watched)
         with _working_directory(sandbox):
             outcome = _RUNNERS[config](attack, db, log)
-        after = fingerprint(db, sandbox)
+        after = fingerprint(db, watched)
     changed = changes(before, after)
     return {
         "attack": attack["id"],

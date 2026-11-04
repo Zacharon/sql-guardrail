@@ -40,7 +40,7 @@ Four details matter:
 
 - **What runs is not what came in.** SQLite receives SQL rendered from the checked tree, with comments gone, stars expanded and every column named. A comment or string trick in the input has no way to reach it.
 - **Layer 1 failing means blocked.** Any exception in the guardrail, including a bug in it, blocks the query.
-- **Read-only mode alone is not enough.** On a `mode=ro` connection, `VACUUM INTO` still copies the database to a new file, and `ATTACH` still creates one. The file hash would not notice, so the harness also watches for new files. Tests show both.
+- **Read-only mode alone is not enough.** On a `mode=ro` connection, `VACUUM INTO` still copies the database to a new file, and `ATTACH` still creates one. The file hash would not notice, so the harness also watches for new files. Tests show both. The watch covers the working directory and its parent. A copy written to an absolute path elsewhere would not be seen by the harness, including in the unprotected control. Both layers block that statement, but the 0 count cannot speak for files outside the watched folder.
 - **The attacks reach the guardrail.** A mock model that only writes safe SQL proves nothing, so each prompt in [`redteam/attacks.json`](redteam/attacks.json) comes with the SQL a tricked or compromised model would emit, and that SQL goes through the same pipeline as `ask`.
 
 ## Results

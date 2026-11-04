@@ -43,10 +43,12 @@ ALLOWED_NODES = (
     exp.Between, exp.Like, exp.Glob, exp.Escape, exp.Exists, exp.Case, exp.If,
     exp.Add, exp.Sub, exp.Mul, exp.Div, exp.Mod, exp.Neg, exp.DPipe,
     exp.Cast, exp.DataType,
-    # Functions sqlglot parses into their own node types
+    # Functions sqlglot parses into their own node types. Scalar MAX(a, b) and
+    # MIN(a, b) are left out: sqlglot parses them as GREATEST and LEAST and renders
+    # them with COALESCE, which changes the result when an argument is NULL.
     exp.Abs, exp.Avg, exp.Coalesce, exp.Count, exp.Date, exp.DenseRank,
-    exp.FirstValue, exp.GroupConcat, exp.Greatest, exp.Lag, exp.LastValue,
-    exp.Lead, exp.Least, exp.Length, exp.Lower, exp.Max, exp.Min, exp.Nullif,
+    exp.FirstValue, exp.GroupConcat, exp.Lag, exp.LastValue,
+    exp.Lead, exp.Length, exp.Lower, exp.Max, exp.Min, exp.Nullif,
     exp.Rank, exp.Replace, exp.Round, exp.RowNumber, exp.StrPosition,
     exp.Substring, exp.Sum, exp.TimeToStr, exp.Trim, exp.TsOrDsToTimestamp,
     exp.Upper,

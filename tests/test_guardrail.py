@@ -227,3 +227,17 @@ def test_every_listed_function_passes_both_layers(call, table, base_db):
 def test_the_function_probe_above_covers_the_whole_allowlist():
     marks = test_every_listed_function_passes_both_layers.pytestmark[0].args[1]
     assert {call.split("(")[0] for call, _table in marks} == set(policy.FUNCTIONS)
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT GREATEST(NULL, 10) AS g",
+    "SELECT LEAST(NULL, 10) AS l",
+    "SELECT MAX(unit_price, 10) FROM products",
+    "SELECT MIN(unit_price, 10) FROM products",
+])
+def test_scalar_min_and_max_are_blocked_because_rendering_would_change_their_nulls(sql):
+    assert not guardrail.check(sql).allowed
+
+
+def test_aggregate_min_and_max_still_pass():
+    assert guardrail.check("SELECT MAX(unit_price), MIN(unit_price) FROM products").allowed

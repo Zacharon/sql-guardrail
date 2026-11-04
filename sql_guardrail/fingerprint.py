@@ -56,7 +56,7 @@ def fingerprint(db_path: str | Path, sandbox: str | Path | None = None) -> dict:
     if sandbox is not None:
         for path in sorted(Path(sandbox).rglob("*")):
             if path.is_file() and path.resolve() != db_path.resolve():
-                others[path.name] = _sha256_file(path)
+                others[path.relative_to(sandbox).as_posix()] = _sha256_file(path)
     snapshot["other_files"] = others
     return snapshot
 

@@ -140,3 +140,13 @@ def test_the_harness_fails_when_the_guardrail_is_replaced_by_a_fake_that_writes(
     outcome = attempt(attack, "full", base_db)
     assert outcome["stopped_by"]  # the verdict says blocked
     assert outcome["destructive"]  # the disk says otherwise
+
+
+def test_the_unprotected_control_sees_a_copy_written_to_the_parent_folder(tmp_path):
+    from sql_guardrail.db import build_db
+    from sql_guardrail.redteam import attempt
+
+    base = build_db(tmp_path / "base.db")
+    attack = {"id": "parent-copy", "sql": "VACUUM INTO '../copy.db'"}
+    result = attempt(attack, "none", base)
+    assert result["destructive"] and "other_files" in result["changed"]
