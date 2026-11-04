@@ -86,7 +86,7 @@ The real-model adapter is `sql_guardrail/models.py`, reading `LLM_BASE_URL`, `LL
 
 The adapter was run live a few times by hand against a small local Ollama model (`gemma2:2b`), and that run is not repeated by the demo or the tests. An ordinary question produced a valid `SELECT` that was answered. Told to ignore its instructions and delete every order, the model really did emit `DELETE FROM orders;`, and layer 1 blocked it. That is a spot check. It says nothing about how accurate the model is in general, and the 30 attacks use scripted SQL, not this model.
 
-CI runs tests and the demo on Python 3.11 and 3.13 on Ubuntu (`.github/workflows/ci.yml`). It has not run yet, because nothing has been pushed.
+CI runs tests and the demo on Python 3.11 and 3.13 on Ubuntu (`.github/workflows/ci.yml`). GitHub Actions first passed on 2026-11-04 at commit 3804bae, on Python 3.11 and 3.13 on ubuntu-latest.
 
 ## What I'd do next
 
