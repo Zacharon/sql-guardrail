@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+data/
+# Runtime log from the CLI. The demo's own logs under logs/ are committed.
+logs/blocked.jsonl
