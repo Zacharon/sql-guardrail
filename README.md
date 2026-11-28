@@ -4,12 +4,30 @@ Text-to-SQL that cannot destroy data. A question becomes SQL, and the SQL is par
 
 The code was written by an AI agent under the owner's direction. How that went, including what the AI got wrong, is in [DIRECTION.md](DIRECTION.md). All data is synthetic: the database is generated from a fixed seed and no row describes a real person or company.
 
-## Run it
+## Try an offline analytics query
 
 Python 3.11 or newer, CPU only, no API key.
 
 ```
 pip install -r requirements.txt
+python -m sql_guardrail ask "top 21 products by revenue" --db data/analytics-example.db --log data/analytics-example-blocks.jsonl
+python -m sql_guardrail ask "top 21 products by revenue" --db data/analytics-example.db --log data/analytics-example-blocks.jsonl --json
+python -m sql_guardrail check "SELECT name, stock FROM products ORDER BY stock LIMIT 5" --log data/analytics-example-blocks.jsonl
+```
+
+Run these from the repository root and use a fresh path for the synthetic
+database. The first `ask` creates it from the bundled seed and the next
+command reuses it. Both use the offline mock model. `check` validates the
+SELECT and displays the prepared SQL without opening a database.
+
+Text output gives the number of rows returned and labels any shorter preview.
+Use `--json` for all returned rows and the `status`, `code`, and `reason`
+fields. An executor truncation notice reflects the JSON `truncated` flag.
+The row count describes the executed query, including its SQL limit.
+
+## Full project verification
+
+```
 python demo.py        # or: make demo
 python -m pytest -q   # or: make test
 ```
