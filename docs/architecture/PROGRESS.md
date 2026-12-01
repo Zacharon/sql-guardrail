@@ -52,3 +52,17 @@ prohibits new workers. Historical cross-vendor review and CI evidence in
 default demo, evidence harness, optional model path, hosted CI, and owner
 acceptance were **NOT RUN** in this round. The allowlist decision and other
 contract changes remain in the [task pool](TASK_POOL.md).
+
+## December 1 verification
+
+The focused presentation suite passed all three tests on Windows with
+CPython 3.11.15, `sqlglot==30.29.0`, and `pytest==9.2.0`. The subprocess test
+ran the real CLI against a disposable seeded SQLite database, compared the
+20 shown rows with the first 20 of 21 JSON rows, and checked that the database
+bytes were intact and no block log was created. The architecture manifest
+check again verified 35 baseline paths and links in four records.
+
+```powershell
+.venv/review-20261201/Scripts/python.exe -B -m pytest -q -p no:cacheprovider --basetemp .venv/review-20261201/pytest-local tests/test_cli_presentation.py
+.venv/review-20261201/Scripts/python.exe -B .venv/architecture/docs.py
+```
