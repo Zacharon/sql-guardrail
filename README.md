@@ -1,6 +1,11 @@
 # sql-guardrail
 
-Text-to-SQL that cannot destroy data. A question becomes SQL, and the SQL is parsed and checked against an allowlist before anything runs. If a write gets past that check, it still fails at execution.
+A read-only text-to-SQL demo for SQLite. A parser checks generated SQL against
+an allowlist, and a SQLite authorizer enforces a second check during execution.
+
+In the synthetic comparison, both checks together allowed zero destructive
+executions. The unprotected control allowed 19. The protected setup also
+blocked 4 of 36 legitimate queries. [See the results](#results).
 
 The code was written by an AI agent under the owner's direction. How that went, including what the AI got wrong, is in [DIRECTION.md](DIRECTION.md). All data is synthetic: the database is generated from a fixed seed and no row describes a real person or company.
 
