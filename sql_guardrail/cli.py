@@ -63,11 +63,14 @@ def _format_query_result(result: dict) -> str:
         if status == "allowed":
             lines.append("ALLOWED")
         else:
-            lines.append(f"Rows: {len(result['rows'])}{' (cut off at the row limit)' if result['truncated'] else ''}")
+            rows = result["rows"]
+            lines.append(f"Rows returned: {len(rows)}" if rows else "No rows returned.")
+            if result["truncated"]:
+                lines.append("Execution truncated the result at the row limit.")
+            if len(rows) > MAX_TEXT_ROWS:
+                lines.append(f"Showing the first {MAX_TEXT_ROWS} rows.")
             lines.append(" | ".join(result["columns"]))
-            lines.extend(" | ".join(str(cell) for cell in row) for row in result["rows"][:MAX_TEXT_ROWS])
-            if len(result["rows"]) > MAX_TEXT_ROWS:
-                lines.append(f"... {len(result['rows']) - MAX_TEXT_ROWS} more rows")
+            lines.extend(" | ".join(str(cell) for cell in row) for row in rows[:MAX_TEXT_ROWS])
     return "\n".join(lines)
 
 
