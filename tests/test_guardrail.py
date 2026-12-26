@@ -121,7 +121,8 @@ def test_deep_nesting_fails_closed():
 
 
 @pytest.mark.parametrize("target", [
-    "_check_nodes", "_check_tables", "_qualify", "_parse_single", "_check_expansion", "_check_same_meaning",
+    "_check_nodes", "_check_tables", "_qualify", "_parse_single", "_check_growth", "_check_same_meaning",
+    "_check_hidden_columns",
 ])
 def test_a_bug_in_the_guardrail_blocks_the_query(monkeypatch, target):
     def broken(*_args, **_kwargs):

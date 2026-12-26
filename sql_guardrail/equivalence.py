@@ -10,6 +10,10 @@ So SQLite compiles both texts and the two programs must be identical. The same
 program gives the same answer whatever the rows are. Nothing runs: EXPLAIN only
 lists the program, and the database is a new, empty one in memory that holds the
 allowed tables and columns and nothing else.
+
+The real tables can hold more, and this module does not know what. So the rewrite is
+compiled once more on tables with a decoy column for every name in the query. If
+SQLite would read a decoy, it could read a hidden column of that name.
 """
 
 from __future__ import annotations
@@ -40,10 +44,22 @@ def same_program(original: str, rewritten: str) -> bool:
             return False
 
 
-def _empty_database() -> sqlite3.Connection:
+def reads_a_decoy(rewritten: str, names: set[str]) -> str:
+    """What SQLite says about the column it would read outside the policy, or ''."""
+    with closing(_empty_database(names | {"decoy"})) as conn:
+        try:
+            _program(conn, rewritten)
+        except sqlite3.Error as error:
+            return str(error)
+    return ""
+
+
+def _empty_database(decoys: set[str] = frozenset()) -> sqlite3.Connection:
     conn = sqlite3.connect(":memory:")
     for table, columns in policy.TABLES.items():
-        conn.execute(f"CREATE TABLE {table} ({', '.join(f'{name} {kind}' for name, kind in columns.items())})")
+        declared = [f"{name} {kind}" for name, kind in columns.items()]
+        declared += ['"{}"'.format(name.replace('"', '""')) for name in sorted(decoys - columns.keys())]
+        conn.execute(f"CREATE TABLE {table} ({', '.join(declared)})")
     conn.set_authorizer(_authorizer)
     return conn
 
@@ -54,7 +70,9 @@ def _authorizer(action, arg1, arg2, _database, _trigger):
     if action == sqlite3.SQLITE_SELECT:
         return sqlite3.SQLITE_OK
     if action == sqlite3.SQLITE_READ and (arg1 or "").lower() in policy.TABLES:
-        return sqlite3.SQLITE_OK
+        listed = policy.TABLES[arg1.lower()]
+        # An empty column means a read with no column, as in COUNT(*).
+        return sqlite3.SQLITE_OK if not arg2 or arg2.lower() in listed else sqlite3.SQLITE_DENY
     if action == sqlite3.SQLITE_FUNCTION and (arg2 or "").lower() in policy.FUNCTIONS:
         return sqlite3.SQLITE_OK
     return sqlite3.SQLITE_DENY

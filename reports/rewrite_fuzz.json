@@ -7,53 +7,54 @@
   "queries": 2000,
   "seed": 20261226,
   "comparison_off": {
-    "accepted": 1512,
-    "changed": 21
+    "accepted": 1450,
+    "changed": 12
   },
   "comparison_on": {
-    "accepted": 1396,
+    "accepted": 1404,
     "changed": 0
   },
-  "blocked_with_same_rows": 48,
+  "blocked_with_same_rows": 33,
+  "refused_by_layer_2": 0,
   "shortest_caught": [
-    {
-      "sql": "SELECT DISTINCT 1_000 FROM products ORDER BY 1 DESC",
-      "would_have_run": "SELECT DISTINCT 1 AS \"_000\" FROM \"products\" AS \"products\" ORDER BY \"_000\" DESC LIMIT 1000",
-      "code": "rewrite_changes_meaning"
-    },
-    {
-      "sql": "SELECT DISTINCT name < 1_000, contact_phone AS a1 FROM suppliers",
-      "would_have_run": "SELECT DISTINCT \"suppliers\".\"name\" < 1 AS \"_000\", \"suppliers\".\"contact_phone\" AS \"a1\" FROM \"suppliers\" AS \"suppliers\" LIMIT 1000",
-      "code": "rewrite_changes_meaning"
-    },
-    {
-      "sql": "SELECT quantity AS a0, 1_000 FROM order_items WHERE NOT (order_id)",
-      "would_have_run": "SELECT \"order_items\".\"quantity\" AS \"a0\", 1 AS \"_000\" FROM \"order_items\" AS \"order_items\" WHERE NOT (\"order_items\".\"order_id\") LIMIT 1000",
-      "code": "rewrite_changes_meaning"
-    },
     {
       "sql": "SELECT category >= -3 AS k, max(stock) AS v FROM products WHERE glob((name) IS NULL, name) GROUP BY 1",
       "would_have_run": "SELECT \"products\".\"category\" >= -3 AS \"k\", MAX(\"products\".\"stock\") AS \"v\" FROM \"products\" AS \"products\" WHERE \"products\".\"name\" GLOB (\"products\".\"name\") IS NULL GROUP BY \"products\".\"category\" >= -3 LIMIT 1000",
       "code": "rewrite_changes_meaning"
     },
     {
-      "sql": "SELECT o.id AS customer_id, -3 NOT IN ((.5), o.id) > o.order_date FROM orders AS o WHERE CAST((-o.order_date) AS REAL)",
-      "would_have_run": "SELECT \"o\".\"id\" AS \"customer_id\", NOT -3 IN ((0.5), \"o\".\"id\") > \"o\".\"order_date\" AS \"_col_1\" FROM \"orders\" AS \"o\" WHERE CAST((-\"o\".\"order_date\") AS DOUBLE) LIMIT 1000",
+      "sql": "SELECT o.id AS card_token, -3 NOT IN ((.5), o.id) > o.order_date FROM orders AS o WHERE CAST((-o.order_date) AS REAL)",
+      "would_have_run": "SELECT \"o\".\"id\" AS \"card_token\", NOT -3 IN ((0.5), \"o\".\"id\") > \"o\".\"order_date\" AS \"_col_1\" FROM \"orders\" AS \"o\" WHERE CAST((-\"o\".\"order_date\") AS DOUBLE) LIMIT 1000",
       "code": "rewrite_changes_meaning"
     },
     {
-      "sql": "SELECT id FROM (SELECT * FROM products WHERE CASE stock WHEN 2 THEN category ELSE category END) AS t WHERE name NOT IN (unit_price, (id)) <> -supplier_id",
-      "would_have_run": "SELECT \"t\".\"id\" AS \"id\" FROM (SELECT \"products\".\"id\" AS \"id\", \"products\".\"sku\" AS \"sku\", \"products\".\"name\" AS \"name\", \"products\".\"category\" AS \"category\", \"products\".\"supplier_id\" AS \"supplier_id\", \"products\".\"unit_price\" AS \"unit_price\", \"products\".\"stock\" AS \"stock\", \"products\".\"reorder_level\" AS \"reorder_level\" FROM \"products\" AS \"products\" WHERE CASE \"products\".\"stock\" WHEN 2 THEN \"products\".\"category\" ELSE \"products\".\"category\" END) AS \"t\" WHERE NOT \"t\".\"name\" IN (\"t\".\"unit_price\", (\"t\".\"id\")) <> -\"t\".\"supplier_id\" LIMIT 1000",
+      "sql": "SELECT lag(i.id) OVER (ORDER BY i.unit_price) AS a0, i.id NOT GLOB '%a%' == 1.5 GLOB '*a*' AS card_token FROM order_items AS i",
+      "would_have_run": "SELECT LAG(\"i\".\"id\") OVER (ORDER BY \"i\".\"unit_price\") AS \"a0\", NOT \"i\".\"id\" GLOB '%a%' = 1.5 GLOB '*a*' AS \"card_token\" FROM \"order_items\" AS \"i\" LIMIT 1000",
       "code": "rewrite_changes_meaning"
     },
     {
-      "sql": "SELECT lead(o.status, 1, 9) OVER (ORDER BY o.order_date DESC) AS id, (o.id) > (1e2) NOT GLOB '%' FROM orders AS o LEFT JOIN customers AS c ON c.id = o.customer_id",
-      "would_have_run": "SELECT LEAD(\"o\".\"status\", 1, 9) OVER (ORDER BY \"o\".\"order_date\" DESC) AS \"id\", (\"o\".\"id\") > NOT (1e2) GLOB '%' AS \"_col_1\" FROM \"orders\" AS \"o\" LEFT JOIN \"customers\" AS \"c\" ON \"c\".\"id\" = \"o\".\"customer_id\" LIMIT 1000",
+      "sql": "SELECT DISTINCT 1_000, -p.category <= p.reorder_level FROM order_items AS i FULL JOIN products AS p USING (id) WHERE (-3 IS NOT NULL) NOT IN ((0), CAST(p.id AS NUMERIC))",
+      "would_have_run": "SELECT DISTINCT 1 AS \"_000\", -\"p\".\"category\" <= \"p\".\"reorder_level\" AS \"_col_1\" FROM \"order_items\" AS \"i\" FULL JOIN \"products\" AS \"p\" ON \"i\".\"id\" = \"p\".\"id\" WHERE NOT (-3 IS NOT NULL) IN ((0), CAST(\"p\".\"id\" AS DECIMAL)) LIMIT 1000",
       "code": "rewrite_changes_meaning"
     },
     {
-      "sql": "WITH w AS (SELECT NOT ((-3) NOT BETWEEN 1e2 AND id) AS a0, name < id NOT IN (contact_phone, (country)) FROM suppliers) SELECT * FROM w ORDER BY 1 NULLS LAST, 2 DESC",
-      "would_have_run": "WITH \"w\" AS (SELECT NOT (NOT (-3) BETWEEN 1e2 AND \"suppliers\".\"id\") AS \"a0\", \"suppliers\".\"name\" < NOT \"suppliers\".\"id\" IN (\"suppliers\".\"contact_phone\", (\"suppliers\".\"country\")) AS \"_col_1\" FROM \"suppliers\" AS \"suppliers\") SELECT \"w\".\"a0\" AS \"a0\", \"w\".\"_col_1\" AS \"_col_1\" FROM \"w\" AS \"w\" ORDER BY \"a0\" NULLS LAST, \"_col_1\" DESC LIMIT 1000",
+      "sql": "SELECT p.name, '' == 1.5 NOT IN (-p.name, p.id) AS card_token, CASE WHEN CASE ('') WHEN (1.5) THEN (p.id) ELSE .5 END THEN (p.category) IS NULL ELSE NOT FALSE END AS stock FROM products AS p WHERE '5'",
+      "would_have_run": "SELECT \"p\".\"name\" AS \"name\", '' = NOT 1.5 IN (-\"p\".\"name\", \"p\".\"id\") AS \"card_token\", CASE WHEN CASE ('') WHEN (1.5) THEN (\"p\".\"id\") ELSE 0.5 END THEN (\"p\".\"category\") IS NULL ELSE NOT FALSE END AS \"stock\" FROM \"products\" AS \"p\" WHERE '5' LIMIT 1000",
+      "code": "rewrite_changes_meaning"
+    },
+    {
+      "sql": "SELECT CASE WHEN CASE WHEN (NULL) THEN .5 ELSE o.status END THEN (rtrim(o.customer_id, '1')) ELSE (1.5) END AS card_token FROM orders AS o WHERE round((TRUE)) != o.customer_id NOT IN (10, o.id) ORDER BY 1",
+      "would_have_run": "SELECT CASE WHEN CASE WHEN (NULL) THEN 0.5 ELSE \"o\".\"status\" END THEN (RTRIM(\"o\".\"customer_id\", '1')) ELSE (1.5) END AS \"card_token\" FROM \"orders\" AS \"o\" WHERE ROUND((TRUE)) <> NOT \"o\".\"customer_id\" IN (10, \"o\".\"id\") ORDER BY \"card_token\" LIMIT 1000",
+      "code": "rewrite_changes_meaning"
+    },
+    {
+      "sql": "SELECT 'abc' BETWEEN contact_phone AND 'abc' == 1 NOT BETWEEN .5 AND id AS card_token, contact_phone != contact_phone NOT BETWEEN trim(name) AND NULL AS country, 'abc' - country < country NOT BETWEEN 'it''s' AND contact_phone FROM suppliers",
+      "would_have_run": "SELECT 'abc' BETWEEN \"suppliers\".\"contact_phone\" AND 'abc' = NOT 1 BETWEEN 0.5 AND \"suppliers\".\"id\" AS \"card_token\", \"suppliers\".\"contact_phone\" <> NOT \"suppliers\".\"contact_phone\" BETWEEN TRIM(\"suppliers\".\"name\") AND NULL AS \"country\", 'abc' - \"suppliers\".\"country\" < NOT \"suppliers\".\"country\" BETWEEN 'it''s' AND \"suppliers\".\"contact_phone\" AS \"_col_2\" FROM \"suppliers\" AS \"suppliers\" LIMIT 1000",
+      "code": "rewrite_changes_meaning"
+    },
+    {
+      "sql": "SELECT CAST('it''s' AS NUMERIC) AS a0, (id) NOT BETWEEN p.id AND 'it''s' = 2 BETWEEN p.reorder_level AND p.stock, avg(p.id) OVER (ORDER BY p.id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS stock FROM products AS p LEFT JOIN suppliers AS s USING (id)",
+      "would_have_run": "SELECT CAST('it''s' AS DECIMAL) AS \"a0\", NOT (\"p\".\"id\") BETWEEN \"p\".\"id\" AND 'it''s' = 2 BETWEEN \"p\".\"reorder_level\" AND \"p\".\"stock\" AS \"_col_1\", AVG(\"p\".\"id\") OVER (ORDER BY \"p\".\"id\" ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS \"stock\" FROM \"products\" AS \"p\" LEFT JOIN \"suppliers\" AS \"s\" ON \"p\".\"id\" = \"s\".\"id\" LIMIT 1000",
       "code": "rewrite_changes_meaning"
     }
   ]

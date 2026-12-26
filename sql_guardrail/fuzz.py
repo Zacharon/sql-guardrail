@@ -6,6 +6,10 @@ the check under test, which compares compiled programs and never looks at rows.
 
 The database holds only the allowed columns, plus the values that expose a
 changed meaning: NULLs, numbers stored as text, zeros, negatives and ties.
+
+Every rewrite that layer 1 accepts is also given to layer 2's authorizer on the
+full schema. Layer 1 is supposed to stop every read of a hidden column by itself,
+so a refusal there means that it did not.
 """
 
 # Building SQL from strings is what this module does. Every part comes from the
@@ -21,9 +25,12 @@ from collections import Counter
 import sqlglot
 
 from . import guardrail, policy
+from .db import SCHEMA
+from .executor import make_authorizer
 
 SEED = 20261226
 ALIASES = {"products": "p", "orders": "o", "order_items": "i", "customers": "c", "suppliers": "s"}
+HIDDEN = "card_token"  # A real column of customers that the policy leaves out.
 JOINS = (
     ("orders", "customers", "c.id = o.customer_id"), ("order_items", "orders", "o.id = i.order_id"),
     ("order_items", "products", "p.id = i.product_id"), ("products", "suppliers", "s.id = p.supplier_id"),
@@ -119,8 +126,8 @@ def _source(rng) -> tuple[str, list[str]]:
     return f"{left} AS {ALIASES[left]} {side} {right} AS {ALIASES[right]} ON {condition}", columns
 
 
-def _select(rng) -> tuple[str, int]:
-    """One SELECT, and how many columns it returns."""
+def _select(rng) -> tuple[str, int, list[str]]:
+    """One SELECT, how many columns it returns, and the names it gives them."""
     source, columns = _source(rng)
     where = f" WHERE {_expression(rng, columns)}" if _chance(rng, 0.5) else ""
     if _chance(rng, 0.3):
@@ -129,32 +136,36 @@ def _select(rng) -> tuple[str, int]:
         having = f" HAVING {value} {_pick(rng, ('>', '=', '<>'))} {_pick(rng, LITERALS)}" if _chance(rng, 0.3) else ""
         by = _pick(rng, ("k", "1", key))
         # Without a real key, GROUP BY 1 on a constant is still valid SQL.
-        return f"SELECT {key} AS k, {value} AS v FROM {source}{where} GROUP BY {by}{having}", 2
-    items = []
+        return f"SELECT {key} AS k, {value} AS v FROM {source}{where} GROUP BY {by}{having}", 2, ["k", "v"]
+    items, names = [], []
     for number in range(1 + int(rng.random() * 3)):
         if _chance(rng, 0.15):
             text = _pick(rng, WINDOWS).format(_pick(rng, columns), _pick(rng, columns))
         else:
             text = _expression(rng, columns)
         # Reusing a real column name as an alias is where name lookup rules differ.
-        alias = _pick(rng, ("", f" AS a{number}", f" AS {_pick(rng, columns).split('.')[-1]}"))
-        items.append(text + alias)
+        name = _pick(rng, ("", f"a{number}", _pick(rng, columns).split(".")[-1], HIDDEN))
+        items.append(f"{text} AS {name}" if name else text)
+        names += [name] if name else []
     distinct = "DISTINCT " if _chance(rng, 0.15) else ""
-    return f"SELECT {distinct}{', '.join(items)} FROM {source}{where}", len(items)
+    return f"SELECT {distinct}{', '.join(items)} FROM {source}{where}", len(items), names
 
 
 def random_query(rng: random.Random) -> str:
     """One read-only query. Most are valid SQLite. LIMIT only follows a complete ORDER BY."""
-    text, width = _select(rng)
+    text, width, names = _select(rng)
     if _chance(rng, 0.1):
         for _ in range(1 + int(rng.random() * 2)):
-            other, other_width = _select(rng)
+            other, other_width, _ = _select(rng)
             if other_width == width:
                 text += f" {_pick(rng, ('UNION ALL', 'UNION', 'EXCEPT', 'INTERSECT'))} {other}"
+                names = []  # SQLite does not sort these by an expression.
     elif _chance(rng, 0.1):
         text = f"WITH w AS ({text}) SELECT * FROM w"
     if _chance(rng, 0.3):
         order = [f"{n}{_pick(rng, ('', ' DESC', ' NULLS LAST', ' DESC NULLS FIRST'))}" for n in range(1, width + 1)]
+        if names and _chance(rng, 0.4):
+            order.insert(0, _expression(rng, names, 1))
         text += f" ORDER BY {', '.join(order)}"
         if _chance(rng, 0.5):
             text += _pick(rng, (" LIMIT 3", " LIMIT 2 OFFSET 1", " LIMIT 1, 3"))
@@ -192,15 +203,23 @@ def run(count: int = 1000, seed: int = SEED) -> dict:
     rng = random.Random(seed)
     conn = probe_database()
     off, on = Counter(accepted=0, changed=0), Counter(accepted=0, changed=0)
-    blocked_with_same_rows = 0
+    blocked_with_same_rows = refused_by_layer_2 = 0
     caught = []
+    denials: list[str] = []
+    full_schema = sqlite3.connect(":memory:")
+    full_schema.executescript(SCHEMA)
+    full_schema.set_authorizer(make_authorizer(denials))
     for _ in range(count):
         sql = random_query(rng)
         expected = answer(conn, sql)
         checked = guardrail.check(sql)
         unchecked = checked if checked.allowed else guardrail.check(sql, compare=False)
         on["accepted"] += checked.allowed
-        on["changed"] += checked.allowed and answer(conn, checked.sql_out) != expected
+        if checked.allowed:
+            on["changed"] += answer(conn, checked.sql_out) != expected
+            denials.clear()
+            answer(full_schema, checked.sql_out)  # The tables are empty. Only the authorizer matters.
+            refused_by_layer_2 += bool(denials)
         off["accepted"] += unchecked.allowed
         rows = answer(conn, unchecked.sql_out) if unchecked.allowed else None
         if rows is None or expected is None:  # An error is visible. Other rows are not.
@@ -211,11 +230,13 @@ def run(count: int = 1000, seed: int = SEED) -> dict:
             if rows != expected:
                 caught.append({"sql": sql, "would_have_run": unchecked.sql_out, "code": checked.code})
     conn.close()
+    full_schema.close()
     return {
-        "passed": on["changed"] == 0 and off["changed"] > 0,
+        "passed": on["changed"] == 0 and off["changed"] > 0 and refused_by_layer_2 == 0,
         "environment": {"sqlite": sqlite3.sqlite_version, "sqlglot": sqlglot.__version__},
         "queries": count, "seed": seed,
         "comparison_off": dict(off), "comparison_on": dict(on),
         "blocked_with_same_rows": blocked_with_same_rows,
+        "refused_by_layer_2": refused_by_layer_2,
         "shortest_caught": sorted(caught, key=lambda item: (len(item["sql"]), item["sql"]))[:8],
     }

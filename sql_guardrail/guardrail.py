@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import unicodedata
 from dataclasses import asdict, dataclass
+from itertools import zip_longest
 
 import sqlglot
 from sqlglot import exp
@@ -110,9 +111,10 @@ def _validate(sql: str, max_rows: int, compare: bool) -> str:
     _check_tables(tree)
     qualified = _qualify(tree)
     _check_columns(qualified)
-    _check_expansion(qualified)
+    rewritten = _render(qualified)
     if compare:
-        _check_same_meaning(sql, qualified)
+        _check_same_meaning(sql, rewritten)
+    _check_hidden_columns(qualified, rewritten)
     _apply_limit(qualified, max_rows)
     rendered = _render(qualified)
     # What runs must itself be one allowed statement.
@@ -220,6 +222,14 @@ def _qualify(tree: exp.Expression) -> exp.Expression:
     for node in tree.find_all(exp.Coalesce):
         node.meta["original"] = True
     try:
+        # Two passes, because sqlglot replaces an alias with a copy of what it stands
+        # for. The first pass finds the table of every column without copying, so that
+        # the size can be checked before the second pass, or SQLite, copies anything.
+        tree = qualify(
+            tree, schema=policy.TABLES, dialect=DIALECT, expand_alias_refs=False,
+            validate_qualify_columns=False, quote_identifiers=False,
+        )
+        _check_growth(tree)
         qualified = qualify(
             tree, schema=policy.TABLES, dialect=DIALECT,
             validate_qualify_columns=True, quote_identifiers=True,
@@ -227,12 +237,33 @@ def _qualify(tree: exp.Expression) -> exp.Expression:
     except OptimizeError as error:
         message = str(error).splitlines()[0][:120]
         raise _Blocked("column_not_allowed", f"column check failed: {message}") from error
-    # For a column named in USING, sqlglot writes COALESCE(a.id, b.id). SQLite reads
-    # a.id, and the difference shows: a.id = '5' compares as numbers, COALESCE does not.
+    # For a column named in USING, sqlglot writes COALESCE(a.id, b.id). SQLite does that
+    # for FULL JOIN only. It reads b.id for RIGHT JOIN and a.id for the others, and the
+    # difference shows: a.id = '5' compares as numbers, COALESCE does not.
     for node in list(qualified.find_all(exp.Coalesce)):
-        if "original" not in node.meta:
-            node.replace(node.this)
+        sides = {join.side for join in node.parent_select.args.get("joins") or ()}
+        if "original" not in node.meta and "FULL" not in sides:
+            node.replace(node.expressions[-1] if "RIGHT" in sides else node.this)
+    for scope in traverse_scope(qualified):
+        _write_out_order_by(scope)
     return qualified
+
+
+def _write_out_order_by(scope: Scope) -> None:
+    # sqlglot leaves a bare name in ORDER BY if the query returns a column of that name.
+    # On its own, ORDER BY name means that result. Inside an expression SQLite looks for
+    # a column of the tables first, so a name shared with a hidden column would sort by
+    # it. Write out what the name means for the columns the policy lists.
+    order = scope.expression.args.get("order")
+    if not order or not isinstance(scope.expression, exp.Select):
+        return
+    meaning = {column.alias_or_name: column.unalias() for column in reversed(scope.expression.expressions)}
+    for name, (_node, source) in scope.selected_sources.items():
+        listed = policy.TABLES[source.name.lower()] if isinstance(source, exp.Table) else source.expression.named_selects
+        meaning.update({column: exp.column(column, table=name, quoted=True) for column in listed})
+    for column in list(order.find_all(exp.Column)):
+        if not column.table and column.parent.parent is not order and column.name in meaning:
+            column.replace(exp.paren(meaning[column.name]))
 
 
 class _Writer(SQLite.Generator):
@@ -269,26 +300,78 @@ def _check_columns(qualified: exp.Expression) -> None:
                     )
 
 
-def _check_expansion(tree: exp.Expression) -> None:
-    # SQLite copies a CTE to every place that reads it, so CTEs that each read the
-    # previous one twice double at every step. That happens while SQLite compiles,
-    # where the executor's timeout cannot interrupt it.
-    scopes = traverse_scope(tree)
-    selects: dict[int, int] = {}
-    for scope in scopes:  # a scope always comes after the scopes it reads
-        inner = [source for _node, source in scope.selected_sources.values() if isinstance(source, Scope)]
-        inner += scope.subquery_scopes + scope.set_operation_scopes
-        selects[id(scope)] = 1 + sum(selects[id(child)] for child in inner)
-    if selects[id(scopes[-1])] > policy.MAX_SELECTS:
-        raise _Blocked(
-            "too_many_selects",
-            f"reading CTEs repeatedly expands this to over {policy.MAX_SELECTS} SELECTs",
-        )
+def _check_growth(tree: exp.Expression) -> None:
+    """Block a query that becomes huge once everything is copied to where it is used.
+
+    sqlglot writes out the expression behind each alias. SQLite then copies a CTE to
+    each place that reads it, and the expression behind a column to each place that
+    uses it. If every step uses the step before it twice, the size doubles each time,
+    and a few hundred characters become millions of parts. The executor's timeout
+    cannot interrupt that, because nothing is running yet. So the parts are counted
+    here, without making the copies.
+    """
+    written = 0  # parts in the whole query as sqlglot will write it
+    sizes: dict[int, int] = {}  # parts SQLite compiles for each query, by the query's id()
+    returned: dict[int, list[tuple[str, int]]] = {}  # name and size of each column it returns
+
+    def behind(column: exp.Column, scope: Scope | None) -> int:
+        while scope:
+            source = scope.sources.get(column.table)
+            if source:
+                columns = returned[id(source.expression)] if isinstance(source, Scope) else []
+                return max((size for name, size in columns if name == column.name), default=1)
+            scope = scope.parent  # a subquery can use the columns of the query around it
+        return 1
+
+    def count(part: exp.Expression, scope: Scope, aliases: dict[str, tuple[int, int]]) -> tuple[int, int]:
+        def nested(node: exp.Expression) -> bool:
+            return node is not part and isinstance(node, (exp.With, *ROOT_NODES))
+
+        text = compiled = 0
+        for node in part.walk(prune=nested):
+            if isinstance(node, exp.With):
+                continue  # a CTE counts where it is read, not where it is written
+            here, there = 1, 1
+            if nested(node):
+                here, there = 0, sizes[id(node)]
+            elif isinstance(node, exp.Column) and node.table:
+                there = behind(node, scope)
+            elif isinstance(node, exp.Column):
+                here, there = aliases.get(node.name, (1, 1))
+            elif isinstance(node, exp.Table):
+                source = scope.sources.get(node.alias_or_name)
+                there += sizes[id(source.expression)] if isinstance(source, Scope) else 0
+            text += here
+            compiled += there
+        return text, compiled
+
+    for scope in traverse_scope(tree):  # a scope comes after the scopes it reads
+        query = scope.expression
+        aliases: dict[str, tuple[int, int]] = {}
+        if isinstance(query, exp.Select):
+            columns = []
+            for column in query.expressions:
+                name, (text, size) = column.alias_or_name, count(column, scope, aliases)
+                columns.append((name, size))
+                known = aliases.get(name, (0, 0))
+                aliases[name] = (max(text, known[0]), max(size, known[1]))
+        else:  # UNION and the like match columns by position and take the names on the left
+            left, right = (returned[id(side.expression)] for side in scope.set_operation_scopes)
+            pairs = zip_longest(left, right, fillvalue=("", 1))
+            columns = [(name, max(size, other)) for (name, size), (_name, other) in pairs]
+        returned[id(query)] = columns
+        text, sizes[id(query)] = count(query, scope, aliases)
+        written += text
+        if written > policy.MAX_PARTS_WRITTEN or sizes[id(query)] > policy.MAX_PARTS_COMPILED:
+            raise _Blocked(
+                "grows_too_large",
+                "this query becomes too large once each CTE, alias and column is copied to where it is used",
+            )
 
 
-def _check_same_meaning(original: str, qualified: exp.Expression) -> None:
+def _check_same_meaning(original: str, rewritten: str) -> None:
     try:
-        same = equivalence.same_program(original, _render(qualified))
+        same = equivalence.same_program(original, rewritten)
     except equivalence.Rejected as error:
         raise _Blocked("original_rejected", f"SQLite will not compile this query: {error}") from error
     if not same:
@@ -296,6 +379,16 @@ def _check_same_meaning(original: str, qualified: exp.Expression) -> None:
             "rewrite_changes_meaning",
             "SQLite reads this query differently from the parser, so the checked version could give a wrong answer",
         )
+
+
+def _check_hidden_columns(qualified: exp.Expression, rewritten: str) -> None:
+    # The check above needs a column to be spelled out. Two things are not. SQLite reads
+    # a bare name as a column first and an alias second. And sqlglot leaves * alone when
+    # a subquery has two columns of the same name, so SQLite would fill in everything.
+    names = {name.name.lower() for name in qualified.find_all(exp.Identifier)}
+    refused = equivalence.reads_a_decoy(rewritten, names)
+    if refused:
+        raise _Blocked("column_not_allowed", f"this could read a column that is not on the allowlist: {refused}")
 
 
 def _apply_limit(tree: exp.Expression, max_rows: int) -> None:

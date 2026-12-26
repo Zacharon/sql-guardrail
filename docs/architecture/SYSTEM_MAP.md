@@ -20,12 +20,12 @@ outputs are recorded by ownership and callers.
 | `sql_guardrail/db.py` | Owns the physical SQLite schema, deterministic seed, and fixture creation. `ensure_db` returns an existing path or builds the fixture. | CLI `ask`, demo, evidence harness and pytest fixtures. Uses standard-library SQLite and seed generation. |
 | `sql_guardrail/policy.py` | Owns application table, column and function grants, and query limits. | Guardrail, executor and model prompt. Plain data with no dependency on those modules. |
 | `sql_guardrail/guardrail.py` | Checks SQL against the policy, produces `Verdict` with the outcome and reason, and supplies rendered SQL on approval. | Pipeline, evidence harness and guardrail tests. Uses policy and pinned sqlglot. |
-| `sql_guardrail/equivalence.py` | Added after the baseline. Part of layer 1. Compiles the original and the rendered SQL on an empty in-memory database and reports whether the programs match. Runs neither. | Guardrail and its tests. Uses policy and standard-library SQLite. |
+| `sql_guardrail/equivalence.py` | Added after the baseline. Part of layer 1. Compiles the original and the rendered SQL on an empty in-memory database, and reports whether the programs match and whether the rendered SQL could read an unlisted column. Runs neither. | Guardrail and its tests. Uses policy and standard-library SQLite. |
 | `sql_guardrail/executor.py` | Executes against SQLite with read-only protections and bounded results. Owns `ExecResult` and execution failure classification. | Pipeline, evidence harness and executor tests. Uses policy and standard-library SQLite. |
 | `sql_guardrail/blocklog.py` | Appends UTF-8 JSONL records with timestamp, prompt, SQL, layer, code and reason. Application convention allows append; filesystem access governs who can edit the file. | CLI creates the log adapter. Pipeline and evidence paths pass it through. Tests and demo can supply a deterministic clock. |
 | `sql_guardrail/fingerprint.py` | Produces read-only evidence measurements of database bytes, logical data, schema and files in the selected observation folder. | Demo, evidence harness and tests. Standard library only. |
 | `sql_guardrail/redteam.py` | Owns the historical evaluation harness and report data shape. | CLI evaluation command, demo and evaluation tests. Depends on pipeline, model, storage, executor, block log and fingerprint APIs. Static inventory only in this round. |
-| `sql_guardrail/fuzz.py` | Added after the baseline. Generates random queries from a seed and compares the rows of the original with the rows of the rewrite. | CLI `fuzz`, demo and equivalence tests. Uses the guardrail and policy, and its own in-memory rows. |
+| `sql_guardrail/fuzz.py` | Added after the baseline. Generates random queries from a seed and compares the rows of the original with the rows of the rewrite. | CLI `fuzz`, demo and equivalence tests. Uses the guardrail and policy, layer 2's authorizer on the empty schema, and its own in-memory rows. |
 | `sql_guardrail/report.py` | Renders evaluation data for Markdown and the generated README results block. | Demo and app test for README consistency. Consumes the evaluation report dict. |
 | `demo.py` | Orchestrates the bundled fixture, sample questions, evaluation, generated reports and log artifacts. | Makefile and CI invoke it. Uses the shared pipeline and evidence modules. Owns deterministic demo query-log formatting and optional README results regeneration. |
 
@@ -59,7 +59,7 @@ first-party runtime import graph.
 | `tests/test_executor.py` | SQLite read-only execution and error/limit contracts. Source-level routing only. |
 | `tests/test_fingerprint.py` | Evidence measurement and deterministic fixture creation. Source-level routing only. |
 | `tests/test_redteam.py` | Evaluation harness tests. Source-level routing only. |
-| `tests/test_equivalence.py` | Added after the baseline. Property-based and seeded comparison of original and rewritten queries, the CTE limit, and policy types against the real schema. |
+| `tests/test_equivalence.py` | Added after the baseline. Property-based and seeded comparison of original and rewritten queries, the size limits, hidden columns, and policy types against the real schema. |
 | `reports/rewrite_fuzz.json` | Added after the baseline. Result of the seeded run in the demo, and the source of the README's fuzz block. |
 | `tests/test_cli_presentation.py` | Added after the baseline. Uses one allowlisted analytics query and synthetic result dicts for preview, empty output and executor status. See [progress](PROGRESS.md) for run status. |
 | `redteam/attacks.json`, `redteam/known_limits.json`, `redteam/legit.json` | Versioned evaluation inputs owned by the harness. Manifest coverage only. |
