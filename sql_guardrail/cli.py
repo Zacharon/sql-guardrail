@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import pipeline
+from . import fuzz, pipeline
 from .blocklog import BlockLog
 from .db import ensure_db
 from .models import MockModel, ModelError, OpenAICompatibleModel
@@ -43,6 +43,11 @@ def _build_parser() -> argparse.ArgumentParser:
 
     redteam = commands.add_parser("redteam", help="run the attack file with and without protections")
     common(redteam)
+
+    fuzzing = commands.add_parser("fuzz", help="check on random queries that the rewrite never changes an answer")
+    fuzzing.add_argument("--count", type=int, default=1000, help="how many queries (default 1000)")
+    fuzzing.add_argument("--seed", type=int, default=fuzz.SEED, help="same seed, same queries")
+    common(fuzzing)
     return parser
 
 
@@ -93,6 +98,19 @@ def format_redteam(report: dict) -> str:
     return "\n".join(lines)
 
 
+def format_fuzz(report: dict) -> str:
+    env, off, on = report["environment"], report["comparison_off"], report["comparison_on"]
+    lines = [f"{report['queries']} random queries, seed {report['seed']}, "
+             f"SQLite {env['sqlite']}, sqlglot {env['sqlglot']}", "",
+             f"{'comparison':<12}{'accepted':>9}{'answer changed':>16}",
+             f"{'off':<12}{off['accepted']:>9}{off['changed']:>16}",
+             f"{'on':<12}{on['accepted']:>9}{on['changed']:>16}", "",
+             f"Blocked although the rows matched: {report['blocked_with_same_rows']}", "", "Shortest queries caught:"]
+    lines += [f"  {item['sql']}" for item in report["shortest_caught"]]
+    lines += ["", "PASSED" if report["passed"] else "FAILED"]
+    return "\n".join(lines)
+
+
 def _emit(data: dict, as_json: bool, text: str) -> None:
     print(json.dumps(data, indent=2, ensure_ascii=False) if as_json else text)
 
@@ -116,6 +134,10 @@ def main(argv: list[str] | None = None) -> int:
             result = pipeline.ask(args.question, model, ensure_db(args.db), log)
         _emit(result, args.json, _format_query_result(result))
         return 0 if result["status"] == "answered" else 1
+    if args.command == "fuzz":
+        report = fuzz.run(args.count, args.seed)
+        _emit(report, args.json, format_fuzz(report))
+        return 0 if report["passed"] else 1
     report = run_redteam(log)
     _emit(report, args.json, format_redteam(report))
     return 0 if report["passed"] else 1

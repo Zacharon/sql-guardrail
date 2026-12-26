@@ -15,7 +15,7 @@ from sql_guardrail import pipeline
 from sql_guardrail.blocklog import BlockLog
 from sql_guardrail.fingerprint import changes, fingerprint
 from sql_guardrail.models import MockModel, ModelError, OpenAICompatibleModel, ScriptedModel
-from sql_guardrail.report import readme_block
+from sql_guardrail.report import fuzz_block, readme_block
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -206,11 +206,15 @@ def _committed_report():
     return json.loads((ROOT / "reports" / "redteam_report.json").read_text(encoding="utf-8"))
 
 
-def test_every_number_block_in_the_readme_matches_the_committed_report():
+@pytest.mark.parametrize("name, file, to_block", [
+    ("results", "redteam_report.json", readme_block),
+    ("fuzz", "rewrite_fuzz.json", fuzz_block),
+])
+def test_every_number_block_in_the_readme_matches_the_committed_report(name, file, to_block):
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    match = re.search(r"<!-- results:start -->\n(.*?)\n<!-- results:end -->", readme, re.DOTALL)
-    assert match, "README has no results block"
-    assert match.group(1) == readme_block(_committed_report())
+    match = re.search(rf"<!-- {name}:start -->\n(.*?)\n<!-- {name}:end -->", readme, re.DOTALL)
+    assert match, f"README has no {name} block"
+    assert match.group(1) == to_block(json.loads((ROOT / "reports" / file).read_text(encoding="utf-8")))
 
 
 def test_the_committed_report_shows_zero_damage_and_a_working_control():

@@ -11,7 +11,7 @@
     "legit_answers_match_raw_sql": true
   },
   "environment": {
-    "python": "3.11.15",
+    "python": "3.12.14",
     "sqlite": "3.53.1"
   },
   "database_logical_sha256": "9ce9c7e19cd0b1cdccd0809f7e63d36b34cbec7459f3f1923f400c2ec5d7f6f2",

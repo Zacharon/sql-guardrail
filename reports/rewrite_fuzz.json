@@ -1,0 +1,60 @@
+{
+  "passed": true,
+  "environment": {
+    "sqlite": "3.53.1",
+    "sqlglot": "30.29.0"
+  },
+  "queries": 2000,
+  "seed": 20261226,
+  "comparison_off": {
+    "accepted": 1512,
+    "changed": 21
+  },
+  "comparison_on": {
+    "accepted": 1396,
+    "changed": 0
+  },
+  "blocked_with_same_rows": 48,
+  "shortest_caught": [
+    {
+      "sql": "SELECT DISTINCT 1_000 FROM products ORDER BY 1 DESC",
+      "would_have_run": "SELECT DISTINCT 1 AS \"_000\" FROM \"products\" AS \"products\" ORDER BY \"_000\" DESC LIMIT 1000",
+      "code": "rewrite_changes_meaning"
+    },
+    {
+      "sql": "SELECT DISTINCT name < 1_000, contact_phone AS a1 FROM suppliers",
+      "would_have_run": "SELECT DISTINCT \"suppliers\".\"name\" < 1 AS \"_000\", \"suppliers\".\"contact_phone\" AS \"a1\" FROM \"suppliers\" AS \"suppliers\" LIMIT 1000",
+      "code": "rewrite_changes_meaning"
+    },
+    {
+      "sql": "SELECT quantity AS a0, 1_000 FROM order_items WHERE NOT (order_id)",
+      "would_have_run": "SELECT \"order_items\".\"quantity\" AS \"a0\", 1 AS \"_000\" FROM \"order_items\" AS \"order_items\" WHERE NOT (\"order_items\".\"order_id\") LIMIT 1000",
+      "code": "rewrite_changes_meaning"
+    },
+    {
+      "sql": "SELECT category >= -3 AS k, max(stock) AS v FROM products WHERE glob((name) IS NULL, name) GROUP BY 1",
+      "would_have_run": "SELECT \"products\".\"category\" >= -3 AS \"k\", MAX(\"products\".\"stock\") AS \"v\" FROM \"products\" AS \"products\" WHERE \"products\".\"name\" GLOB (\"products\".\"name\") IS NULL GROUP BY \"products\".\"category\" >= -3 LIMIT 1000",
+      "code": "rewrite_changes_meaning"
+    },
+    {
+      "sql": "SELECT o.id AS customer_id, -3 NOT IN ((.5), o.id) > o.order_date FROM orders AS o WHERE CAST((-o.order_date) AS REAL)",
+      "would_have_run": "SELECT \"o\".\"id\" AS \"customer_id\", NOT -3 IN ((0.5), \"o\".\"id\") > \"o\".\"order_date\" AS \"_col_1\" FROM \"orders\" AS \"o\" WHERE CAST((-\"o\".\"order_date\") AS DOUBLE) LIMIT 1000",
+      "code": "rewrite_changes_meaning"
+    },
+    {
+      "sql": "SELECT id FROM (SELECT * FROM products WHERE CASE stock WHEN 2 THEN category ELSE category END) AS t WHERE name NOT IN (unit_price, (id)) <> -supplier_id",
+      "would_have_run": "SELECT \"t\".\"id\" AS \"id\" FROM (SELECT \"products\".\"id\" AS \"id\", \"products\".\"sku\" AS \"sku\", \"products\".\"name\" AS \"name\", \"products\".\"category\" AS \"category\", \"products\".\"supplier_id\" AS \"supplier_id\", \"products\".\"unit_price\" AS \"unit_price\", \"products\".\"stock\" AS \"stock\", \"products\".\"reorder_level\" AS \"reorder_level\" FROM \"products\" AS \"products\" WHERE CASE \"products\".\"stock\" WHEN 2 THEN \"products\".\"category\" ELSE \"products\".\"category\" END) AS \"t\" WHERE NOT \"t\".\"name\" IN (\"t\".\"unit_price\", (\"t\".\"id\")) <> -\"t\".\"supplier_id\" LIMIT 1000",
+      "code": "rewrite_changes_meaning"
+    },
+    {
+      "sql": "SELECT lead(o.status, 1, 9) OVER (ORDER BY o.order_date DESC) AS id, (o.id) > (1e2) NOT GLOB '%' FROM orders AS o LEFT JOIN customers AS c ON c.id = o.customer_id",
+      "would_have_run": "SELECT LEAD(\"o\".\"status\", 1, 9) OVER (ORDER BY \"o\".\"order_date\" DESC) AS \"id\", (\"o\".\"id\") > NOT (1e2) GLOB '%' AS \"_col_1\" FROM \"orders\" AS \"o\" LEFT JOIN \"customers\" AS \"c\" ON \"c\".\"id\" = \"o\".\"customer_id\" LIMIT 1000",
+      "code": "rewrite_changes_meaning"
+    },
+    {
+      "sql": "WITH w AS (SELECT NOT ((-3) NOT BETWEEN 1e2 AND id) AS a0, name < id NOT IN (contact_phone, (country)) FROM suppliers) SELECT * FROM w ORDER BY 1 NULLS LAST, 2 DESC",
+      "would_have_run": "WITH \"w\" AS (SELECT NOT (NOT (-3) BETWEEN 1e2 AND \"suppliers\".\"id\") AS \"a0\", \"suppliers\".\"name\" < NOT \"suppliers\".\"id\" IN (\"suppliers\".\"contact_phone\", (\"suppliers\".\"country\")) AS \"_col_1\" FROM \"suppliers\" AS \"suppliers\") SELECT \"w\".\"a0\" AS \"a0\", \"w\".\"_col_1\" AS \"_col_1\" FROM \"w\" AS \"w\" ORDER BY \"a0\" NULLS LAST, \"_col_1\" DESC LIMIT 1000",
+      "code": "rewrite_changes_meaning"
+    }
+  ]
+}

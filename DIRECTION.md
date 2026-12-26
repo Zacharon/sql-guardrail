@@ -38,6 +38,16 @@ An orchestrating agent, not the owner, added design guidance for this run: `sqlg
 | Demo log timestamps are fixed; the block log for the demo is separate from the CLI's. | Real time in one log. | The brief wants files that do not churn. The CLI's `logs/blocked.jsonl` is git-ignored and truly appends. |
 | Default timeout of 1 second, 1000 rows, 4 joins, 4000 characters. | Any other round numbers. | Enough for every query in the demo and small enough to keep the red team quick. Not tuned against real load. |
 
+Added 2026-12-26:
+
+| Decision | Alternatives | Why this one |
+|---|---|---|
+| Let SQLite compile the original and the rewrite with `EXPLAIN` and require identical programs. | Keep trusting the comparison of 32 hand-picked queries. Compare rows on sample data at run time. Patch each `sqlglot` difference as it turns up. | The same program gives the same answer for any data, so it needs no samples and covers differences nobody has listed. Cost: about 3 ms a query on the build machine, and some harmless queries are blocked. |
+| Compile on an empty in-memory database with only the allowed columns and a default-deny authorizer. | Compile on the real database. | The original text now reaches SQLite's compiler, which it did not before. Here there is nothing to read or change, and it happens after every other layer 1 check. |
+| Write casts and `IS NOT NULL` as they came in, and drop the `COALESCE` that `sqlglot` adds for `USING`. | Block them, since the comparison catches them. | They are common in real queries. The comparison still judges the result, so a mistake here costs a block, not a wrong answer. |
+| Block queries that expand to more than 100 `SELECT`s. | A shorter text limit. A deadline on compiling. | Text length does not bound it: 1,166 characters were enough. SQLite does not call the progress handler in that phase, so a deadline cannot fire. |
+| `hypothesis` as a third dependency (pinned). | Only the seeded generator in `fuzz.py`. | It drives the same generator and shrinks a failure to a short query. The seeded run stays, because its report is reproducible. |
+
 ## 3. Corrections
 
 > **Status: no owner review of this code yet.** This repository was built by an AI agent from the brief above in one autonomous run. Entries below are real or absent. The owner adds entries as they review.
@@ -60,6 +70,12 @@ All of these happened in this run, in this order.
 10. **Private names in a test.** My test for private strings listed the private names themselves, so the repo broke the rule the test was meant to enforce. The pre-commit grep caught it after that file was already in my second commit. I amended that unpushed commit to remove them from history, and the test now checks only for absolute paths and email addresses.
 11. **Committed with a failing test.** The rewritten test matched its own regex, which contained a literal home-directory path. My commit script ran the tests but did not stop when they failed, so two commits (`Add the pipeline...` after its amend, and `Add DIRECTION.md...`) contain a failing test, against the rule of testing before each commit. The fresh-clone run caught it. Fixed in a later commit and left visible in the history. From then on the commit only ran if pytest exited 0. That gate stopped the next commit straight away, because this very entry quoted the path and tripped the same test.
 
+Found on 2026-12-26, by an AI agent the owner asked to audit the repository:
+
+12. **The rewrite changed answers, and the README said it did not.** The evidence was 32 hand-picked queries. The same 2,000 random queries (`fuzz`, seed 20261226) run against commit `9ec4c95` returned other rows than the original for 87 of the 1,513 it accepted. `unit_price - 1_000` ran as `unit_price - 1`. `CAST(SUM(stock) AS DECIMAL) / COUNT(*)` gave 144.31 where SQLite gives 144. Nothing was blocked, logged or damaged, so no existing test could notice. Fixed by comparing compiled programs: 0 of 1,396.
+13. **A timeout that could not fire.** The README said a useless query costs at most the full timeout. CTEs that each read the previous one twice double the work while SQLite compiles, and the timeout only covers running. At 20 levels, 1,166 characters, both layers let the query in and it was still compiling after 9 seconds, when it was stopped by hand. The limit was 1 second. Layer 1 now blocks it. Layer 2 on its own still hangs, and the README says so.
+14. **Counted errors as wrong answers.** The first version of the fuzz report also counted queries where SQLite rejected the rewrite. The user sees an error there, not a wrong number. It now counts only different rows, which lowered the figure.
+
 **Independent review, 2026-11-04.** A different vendor's model (Grok 4.7) reviewed this repo, read-only, and returned CHANGES. It is a model review, not an owner review. Findings, each checked against the code and fixed by the orchestrating agent:
 
 - The negative control could not see a database copy written outside the sandbox. `VACUUM INTO '../x.db'` and an absolute path both copied the secrets while the harness reported nothing changed. The watched folder now includes the parent, with a test. An absolute path elsewhere is still not seen, and the README says so.
@@ -81,6 +97,9 @@ Numbers come from `reports/redteam_report.json`, generated by the commands below
 | Layer 1 failing means blocked | `python -m pytest -q tests/test_guardrail.py` | `test_a_bug_in_the_guardrail_blocks_the_query` |
 | What runs is rendered, with comments gone and stars expanded | same | `test_comments_do_not_reach_sqlite`, `test_star_never_reaches_a_forbidden_column` |
 | Rewriting does not change answers | `python -m sql_guardrail redteam` | `test_rewriting_the_sql_does_not_change_any_answer`. Covers only the legitimate query set. |
+| Rewriting does not change answers, on random queries | `python -m sql_guardrail fuzz` and `python -m pytest -q tests/test_equivalence.py` | The rows of both versions are compared on a small database. `test_the_fuzzer_sees_changed_answers_when_the_comparison_is_off` is the negative control. |
+| Compiling the original text has no effect | `python -m pytest -q tests/test_equivalence.py` | `test_compiling_an_attack_has_no_effect` compiles all 30 attacks with layer 1's other checks skipped. |
+| A query that multiplies its CTEs is blocked | same | `test_ctes_that_double_at_every_step_are_blocked_before_sqlite_compiles_them` |
 | Measurement imports only the standard library | `python -m pytest -q tests/test_fingerprint.py` | `test_it_only_uses_the_standard_library` |
 | Blocked queries logged with a reason, append-only in code | `python -m pytest -q tests/test_app.py` | `test_a_blocked_query_is_logged_with_its_reason`, `test_the_log_only_appends` |
 | Nine mock templates | same | `test_mock_model_has_the_nine_templates_the_readme_claims` |

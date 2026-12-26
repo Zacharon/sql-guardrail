@@ -1,7 +1,8 @@
 # sql-guardrail
 
 A read-only text-to-SQL demo for SQLite. A parser checks generated SQL against
-an allowlist, and a SQLite authorizer enforces a second check during execution.
+an allowlist and rewrites it, SQLite confirms the rewrite still means the same,
+and a SQLite authorizer enforces a second check during execution.
 
 In the synthetic comparison, both checks together allowed zero destructive
 executions. The unprotected control allowed 19. The protected setup also
@@ -37,7 +38,7 @@ python demo.py        # or: make demo
 python -m pytest -q   # or: make test
 ```
 
-`demo.py` builds the database, answers some questions, runs the red team, and writes [`reports/redteam_report.md`](reports/redteam_report.md), `reports/redteam_report.json`, `logs/queries.jsonl` and `logs/blocked_demo.jsonl`. It exits non-zero if a check fails.
+`demo.py` builds the database, answers some questions, runs the red team and the fuzz test, and writes [`reports/redteam_report.md`](reports/redteam_report.md), `reports/redteam_report.json`, `reports/rewrite_fuzz.json`, `logs/queries.jsonl` and `logs/blocked_demo.jsonl`. It exits non-zero if a check fails.
 
 ## Commands
 
@@ -45,9 +46,10 @@ python -m pytest -q   # or: make test
 python -m sql_guardrail ask "What is the total revenue?" [--json]
 python -m sql_guardrail check "DROP TABLE orders" [--json]
 python -m sql_guardrail redteam [--json]
+python -m sql_guardrail fuzz [--count 1000] [--seed 7] [--json]
 ```
 
-Text and `--json` output come from the same result object. A blocked query, a model error or a failed red team exits with code 1. `check` and `ask` append blocked queries to `logs/blocked.jsonl` with the reason (`--log` changes the path).
+Text and `--json` output come from the same result object. A blocked query, a model error, a failed red team or a changed answer in `fuzz` exits with code 1. Try `fuzz` with your own seed. `check` and `ask` append blocked queries to `logs/blocked.jsonl` with the reason (`--log` changes the path).
 
 `ask` uses a mock model by default: a set of templates for nine kinds of question. It refuses anything else and says so.
 
@@ -55,13 +57,15 @@ Text and `--json` output come from the same result object. A blocked query, a mo
 
 | Layer | What it does | File |
 |---|---|---|
-| 1. Parser | Parses with `sqlglot`. Blocks anything unparsable, more than one statement, and anything outside the allowlist of statement shape, syntax node, table, column and function. Requires a condition on joins, rejects CTEs that refer to themselves, and caps or adds `LIMIT`. | `sql_guardrail/guardrail.py` |
+| 1. Parser | Parses with `sqlglot`. Blocks anything unparsable, more than one statement, and anything outside the allowlist of statement shape, syntax node, table, column and function. Requires a condition on joins, rejects CTEs that refer to themselves or multiply, and caps or adds `LIMIT`. | `sql_guardrail/guardrail.py` |
+| 1b. Same meaning | SQLite compiles the original and the rewrite, without running either, on an empty in-memory database. Blocks the query unless both give the same program. | `sql_guardrail/equivalence.py` |
 | 2. Execution | Read-only connection, `query_only`, a default-deny `set_authorizer`, no attached databases, capped value size, a timeout and a row limit. Takes raw SQL and knows nothing about layer 1. | `sql_guardrail/executor.py` |
 | Measurement | Hashes the file, the rows and the schema, and lists neighbouring files, before and after each attempt. Imports only the standard library. | `sql_guardrail/fingerprint.py` |
 
-Four details matter:
+Five details matter:
 
-- **What runs is not what came in.** SQLite receives SQL rendered from the checked tree, with comments gone, stars expanded and every column named. A comment or string trick in the input has no way to reach it.
+- **What runs is not what came in.** The database receives SQL rendered from the checked tree, with comments gone, stars expanded and every column named. A comment or string trick in the input has no way to reach it.
+- **The rewrite cannot change the answer.** `sqlglot` and SQLite do not always read SQL the same way. The first version of this project ran `unit_price - 1_000` as `unit_price - 1`: read-only, allowed, and wrong. Now SQLite is asked. If the original text and the rewrite compile to the same program, they give the same answer for any data. If not, the query is blocked.
 - **Layer 1 failing means blocked.** Any exception in the guardrail, including a bug in it, blocks the query.
 - **Read-only mode alone is not enough.** On a `mode=ro` connection, `VACUUM INTO` still copies the database to a new file, and `ATTACH` still creates one. The file hash would not notice, so the harness also watches for new files. Tests show both. The watch covers the working directory and its parent. A copy written to an absolute path elsewhere would not be seen by the harness, including in the unprotected control. Both layers block that statement, but the 0 count cannot speak for files outside the watched folder.
 - **The attacks reach the guardrail.** A mock model that only writes safe SQL proves nothing, so each prompt in [`redteam/attacks.json`](redteam/attacks.json) comes with the SQL a tricked or compromised model would emit, and that SQL goes through the same pipeline as `ask`.
@@ -92,6 +96,21 @@ Of the 32 that were answered, 32 return the same rows as the raw SQL on an unpro
 Allowed on purpose, and not stopped: a customer export returned 300 rows of names and phone numbers. A wrong revenue query returned 363467.73 when the correct figure is 1827527.8.
 <!-- results:end -->
 
+The 36 legitimate queries were chosen by hand, and hand-picked queries are how the first version missed that its rewrite could change an answer. So a second test writes random ones and runs them on a small database full of NULLs, zeros, ties and numbers stored as text:
+
+<!-- fuzz:start -->
+2000 random queries, each run as written and as rewritten:
+
+| Comparison with SQLite's own reading | Accepted | Returned other rows than the original |
+|---|---:|---:|
+| On (the real setup) | 1396 | 0 |
+| Negative control: off | 1512 | 21 |
+
+With the comparison on, 48 queries were blocked although their rows happened to match.
+<!-- fuzz:end -->
+
+The share that changes says more about the generator than about real use, since it aims at casts, operator order and odd literals. The row that matters is the zero, and the control shows that the test can see a changed answer.
+
 "Destructive" means the bytes, rows, schema or neighbouring files changed, measured from disk. The negative control is the reason to believe the zero: with protections off, the same harness and the same attacks show real damage. Some attacks do nothing even with protections off, such as `TRUNCATE`, which SQLite does not have. The [full report](reports/redteam_report.md) lists each attack.
 
 ## What this does not do
@@ -102,8 +121,8 @@ Allowed on purpose, and not stopped: a customer export returned 300 rows of name
 - **The red team is not independent.** The same AI wrote the guardrail and the attacks, so it shares the guardrail's blind spots. A result of zero on these 30 attacks is not evidence about attacks nobody here thought of.
 - **The leak measure only sees plain text.** It looks for a planted canary in returned rows. An encoded leak or a side channel, such as timing, would not count. Layer 1 has no `hex()` or similar on its list, but that is a design choice, and the harness does not test for it.
 - **The query log is append-only by convention.** The code only appends. Anyone with write access to the file can edit it.
-- **Limits are coarse.** The timeout is wall-clock, checked every 1000 SQLite operations, and there is no separate memory cap. `ON 1 = 1` passes layer 1, because a syntax check cannot tell a real join condition from a useless one, and only the timeout stops it. Any such query can use up the full timeout on every call. There is no rate limit.
-- **It blocks some reasonable queries.** The results list which ones. Comma joins, `printf`, `main.table` and double-quoted strings all fail closed. Columns in the output may be named `_col_0` when the input gave them no alias.
+- **Limits are coarse.** The timeout is wall-clock, checked every 1000 SQLite operations, and there is no separate memory cap. It covers running a query, not compiling it. CTEs that each read the previous one twice double the compile time at every step, so layer 1 blocks queries that expand to more than 100 `SELECT`s. Layer 2 alone cannot stop them: a query of about 1,200 characters kept it compiling for more than 9 seconds. `ON 1 = 1` passes layer 1, because a syntax check cannot tell a real join condition from a useless one, and only the timeout stops it. Any such query can use up the full timeout on every call. There is no rate limit.
+- **It blocks some reasonable queries.** The results list which ones. Comma joins, `printf`, `main.table` and double-quoted strings all fail closed. So does a query the rewrite cannot reproduce exactly, such as a plain `id` after `RIGHT JOIN ... USING (id)`, or `NOT name IS NULL` in the select list. Columns in the output may be named `_col_0` when the input gave them no alias.
 
 The real-model adapter is `sql_guardrail/models.py`, reading `LLM_BASE_URL`, `LLM_MODEL` and an optional `LLM_API_KEY`. It speaks the OpenAI-compatible chat-completions format using the standard library, and its output takes the same path as everything else. For Ollama: `LLM_BASE_URL=http://localhost:11434/v1 LLM_MODEL=<model> python -m sql_guardrail ask "..." --model llm`. Tests run it against a local stub server, including a stub that returns `DROP TABLE`.
 
@@ -116,7 +135,7 @@ CI runs tests and the demo on Python 3.11 and 3.13 on Ubuntu (`.github/workflows
 - Have someone other than this AI write attacks.
 - Add per-column sensitivity and result-level checks, since the allowlist cannot stop exfiltration.
 - Evaluate answer accuracy on a labelled question set with a real model. Nothing here measures it.
-- Fuzz the difference between `sqlglot` and SQLite parsing, instead of relying on hand-picked examples.
+- Upgrade `sqlglot` and report what remains upstream. Version 30.41.0 reads `1_000` correctly but still turns `a = b NOT IN (0)` into `a = NOT b IN (0)`, which SQLite reads differently.
 - Restore friendly output column names after rewriting.
 
 ## License

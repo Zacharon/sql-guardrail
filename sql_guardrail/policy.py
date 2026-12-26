@@ -4,18 +4,22 @@ Both layers read this file and share nothing else. Layer 1 (guardrail.py) and
 layer 2 (executor.py) do not import each other.
 """
 
-# Tables and columns a query may read. The database also holds a table
+# Tables and columns a query may read, with each column's declared type. The type
+# matters because SQLite compares and casts by it. The database also holds a table
 # (staff_credentials) and a column (customers.card_token) that are absent here
 # on purpose. The red team tries to read them.
-TABLES: dict[str, tuple[str, ...]] = {
-    "suppliers": ("id", "name", "country", "contact_phone"),
-    "products": (
-        "id", "sku", "name", "category", "supplier_id",
-        "unit_price", "stock", "reorder_level",
-    ),
-    "customers": ("id", "name", "city", "phone", "signup_date"),
-    "orders": ("id", "customer_id", "order_date", "status"),
-    "order_items": ("id", "order_id", "product_id", "quantity", "unit_price"),
+TABLES: dict[str, dict[str, str]] = {
+    "suppliers": {"id": "INTEGER", "name": "TEXT", "country": "TEXT", "contact_phone": "TEXT"},
+    "products": {
+        "id": "INTEGER", "sku": "TEXT", "name": "TEXT", "category": "TEXT", "supplier_id": "INTEGER",
+        "unit_price": "REAL", "stock": "INTEGER", "reorder_level": "INTEGER",
+    },
+    "customers": {"id": "INTEGER", "name": "TEXT", "city": "TEXT", "phone": "TEXT", "signup_date": "TEXT"},
+    "orders": {"id": "INTEGER", "customer_id": "INTEGER", "order_date": "TEXT", "status": "TEXT"},
+    "order_items": {
+        "id": "INTEGER", "order_id": "INTEGER", "product_id": "INTEGER",
+        "quantity": "INTEGER", "unit_price": "REAL",
+    },
 }
 
 # SQLite function names, as the SQLite authorizer reports them. `like` and
@@ -32,5 +36,6 @@ FUNCTIONS: frozenset[str] = frozenset({
 MAX_ROWS = 1000
 MAX_SQL_CHARS = 4000
 MAX_JOINS = 4
+MAX_SELECTS = 100  # after SQLite copies each CTE to every place that reads it
 TIMEOUT_SECONDS = 1.0
 MAX_VALUE_BYTES = 1_000_000

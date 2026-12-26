@@ -20,15 +20,17 @@ outputs are recorded by ownership and callers.
 | `sql_guardrail/db.py` | Owns the physical SQLite schema, deterministic seed, and fixture creation. `ensure_db` returns an existing path or builds the fixture. | CLI `ask`, demo, evidence harness and pytest fixtures. Uses standard-library SQLite and seed generation. |
 | `sql_guardrail/policy.py` | Owns application table, column and function grants, and query limits. | Guardrail, executor and model prompt. Plain data with no dependency on those modules. |
 | `sql_guardrail/guardrail.py` | Checks SQL against the policy, produces `Verdict` with the outcome and reason, and supplies rendered SQL on approval. | Pipeline, evidence harness and guardrail tests. Uses policy and pinned sqlglot. |
+| `sql_guardrail/equivalence.py` | Added after the baseline. Part of layer 1. Compiles the original and the rendered SQL on an empty in-memory database and reports whether the programs match. Runs neither. | Guardrail and its tests. Uses policy and standard-library SQLite. |
 | `sql_guardrail/executor.py` | Executes against SQLite with read-only protections and bounded results. Owns `ExecResult` and execution failure classification. | Pipeline, evidence harness and executor tests. Uses policy and standard-library SQLite. |
 | `sql_guardrail/blocklog.py` | Appends UTF-8 JSONL records with timestamp, prompt, SQL, layer, code and reason. Application convention allows append; filesystem access governs who can edit the file. | CLI creates the log adapter. Pipeline and evidence paths pass it through. Tests and demo can supply a deterministic clock. |
 | `sql_guardrail/fingerprint.py` | Produces read-only evidence measurements of database bytes, logical data, schema and files in the selected observation folder. | Demo, evidence harness and tests. Standard library only. |
 | `sql_guardrail/redteam.py` | Owns the historical evaluation harness and report data shape. | CLI evaluation command, demo and evaluation tests. Depends on pipeline, model, storage, executor, block log and fingerprint APIs. Static inventory only in this round. |
+| `sql_guardrail/fuzz.py` | Added after the baseline. Generates random queries from a seed and compares the rows of the original with the rows of the rewrite. | CLI `fuzz`, demo and equivalence tests. Uses the guardrail and policy, and its own in-memory rows. |
 | `sql_guardrail/report.py` | Renders evaluation data for Markdown and the generated README results block. | Demo and app test for README consistency. Consumes the evaluation report dict. |
 | `demo.py` | Orchestrates the bundled fixture, sample questions, evaluation, generated reports and log artifacts. | Makefile and CI invoke it. Uses the shared pipeline and evidence modules. Owns deterministic demo query-log formatting and optional README results regeneration. |
 
 The runtime import direction is `__main__ → cli → pipeline → guardrail /
-executor → policy`. Both adapters report the same pipeline outcome. The
+executor → policy`, with `equivalence` between guardrail and policy. Both adapters report the same pipeline outcome. The
 guardrail and executor have separate implementations and no direct imports of
 each other. The CLI has an eager import of the evaluation harness, whose
 dependencies point inward to the shared runtime. The demo uses the CLI report
@@ -57,20 +59,22 @@ first-party runtime import graph.
 | `tests/test_executor.py` | SQLite read-only execution and error/limit contracts. Source-level routing only. |
 | `tests/test_fingerprint.py` | Evidence measurement and deterministic fixture creation. Source-level routing only. |
 | `tests/test_redteam.py` | Evaluation harness tests. Source-level routing only. |
+| `tests/test_equivalence.py` | Added after the baseline. Property-based and seeded comparison of original and rewritten queries, the CTE limit, and policy types against the real schema. |
+| `reports/rewrite_fuzz.json` | Added after the baseline. Result of the seeded run in the demo, and the source of the README's fuzz block. |
 | `tests/test_cli_presentation.py` | Added after the baseline. Uses one allowlisted analytics query and synthetic result dicts for preview, empty output and executor status. See [progress](PROGRESS.md) for run status. |
 | `redteam/attacks.json`, `redteam/known_limits.json`, `redteam/legit.json` | Versioned evaluation inputs owned by the harness. Manifest coverage only. |
 | `reports/redteam_report.json`, `reports/redteam_report.md` | Versioned machine and human outputs owned by the demo/report path. Manifest coverage only. |
 | `logs/blocked_demo.jsonl`, `logs/queries.jsonl` | Versioned demo evidence. The latter has the portfolio-wide query-log contract. Manifest coverage only. |
 | `.github/workflows/ci.yml` | Ubuntu matrix runs the complete project checks and demo. Historical result is recorded in DIRECTION. |
 | `Makefile` | Convenience wrappers for the complete demo and tests. |
-| `requirements.txt` | Pins sqlglot for parsing and pytest for test tooling. Python 3.11+ is the project baseline. |
+| `requirements.txt` | Pins sqlglot for parsing, and pytest and hypothesis for test tooling. Python 3.11+ is the project baseline. |
 | `.gitattributes`, `.gitignore` | Repository line endings and exclusions for runtime data, environments, caches and the default block log. |
 | `README.md`, `DIRECTION.md`, `LICENSE` | Operator commands and results, owner brief and decision history, MIT terms. |
 
 ## Duplicate representations and deviations
 
 - `db.SCHEMA` describes stored columns and `policy.TABLES` describes granted
-  columns. The fixture generator, executor, guardrail and model use these
+  columns with their types. A test compares the types. The fixture generator, executor, guardrail and model use these
   for distinct purposes. Deriving grants from SQLite schema would change the
   authorization contract.
 - The guardrail and executor enforce query limits at different stages. The

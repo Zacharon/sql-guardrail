@@ -1,0 +1,71 @@
+"""Does the rewritten SQL still mean what the original meant? SQLite decides.
+
+Layer 1 runs SQL rendered from the checked tree, never the text it was given. That
+stops comment and string tricks, but it trusts sqlglot to read SQL the way SQLite
+does, and sometimes it does not. sqlglot reads `unit_price - 1_000` as
+`unit_price - 1`, and renders CAST(x AS NUMERIC) as CAST(x AS REAL). Such a query
+stays read-only and returns a wrong number.
+
+So SQLite compiles both texts and the two programs must be identical. The same
+program gives the same answer whatever the rows are. Nothing runs: EXPLAIN only
+lists the program, and the database is a new, empty one in memory that holds the
+allowed tables and columns and nothing else.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from contextlib import closing
+
+from . import policy
+
+# SQLite has two names for this one function, and sqlglot always writes the short one.
+_SAME_FUNCTION = ("substring(", "substr(")
+
+
+class Rejected(Exception):
+    """SQLite will not compile the original text."""
+
+
+def same_program(original: str, rewritten: str) -> bool:
+    """True if SQLite compiles both texts to the same program. Raises Rejected."""
+    with closing(_empty_database()) as conn:
+        try:
+            expected = _program(conn, original.rstrip("; \t\r\n"))
+        except (sqlite3.Error, sqlite3.Warning) as error:
+            raise Rejected(str(error)) from error
+        try:
+            return _program(conn, rewritten) == expected
+        except sqlite3.Error:
+            return False
+
+
+def _empty_database() -> sqlite3.Connection:
+    conn = sqlite3.connect(":memory:")
+    for table, columns in policy.TABLES.items():
+        conn.execute(f"CREATE TABLE {table} ({', '.join(f'{name} {kind}' for name, kind in columns.items())})")
+    conn.set_authorizer(_authorizer)
+    return conn
+
+
+def _authorizer(action, arg1, arg2, _database, _trigger):
+    # Some statements act while they compile, PRAGMA for one, so EXPLAIN is not
+    # enough on its own to keep the original text harmless. Default deny.
+    if action == sqlite3.SQLITE_SELECT:
+        return sqlite3.SQLITE_OK
+    if action == sqlite3.SQLITE_READ and (arg1 or "").lower() in policy.TABLES:
+        return sqlite3.SQLITE_OK
+    if action == sqlite3.SQLITE_FUNCTION and (arg2 or "").lower() in policy.FUNCTIONS:
+        return sqlite3.SQLITE_OK
+    return sqlite3.SQLITE_DENY
+
+
+def _program(conn: sqlite3.Connection, sql: str) -> list[tuple]:
+    program = []
+    for _address, opcode, p1, p2, p3, p4, p5, _comment in conn.execute(f"EXPLAIN {sql}"):
+        if opcode == "Explain":  # Text for people, such as SCAN products.
+            continue
+        if opcode in ("Function", "PureFunc") and p4.startswith(_SAME_FUNCTION[0]):
+            p4 = p4.replace(*_SAME_FUNCTION, 1)
+        program.append((opcode, p1, p2, p3, p4, p5))
+    return program
