@@ -7,14 +7,14 @@
   "queries": 2000,
   "seed": 20261226,
   "comparison_off": {
-    "accepted": 1450,
-    "changed": 12
+    "accepted": 1446,
+    "changed": 11
   },
   "comparison_on": {
     "accepted": 1404,
     "changed": 0
   },
-  "blocked_with_same_rows": 33,
+  "blocked_with_same_rows": 30,
   "refused_by_layer_2": 0,
   "shortest_caught": [
     {
@@ -30,11 +30,6 @@
     {
       "sql": "SELECT lag(i.id) OVER (ORDER BY i.unit_price) AS a0, i.id NOT GLOB '%a%' == 1.5 GLOB '*a*' AS card_token FROM order_items AS i",
       "would_have_run": "SELECT LAG(\"i\".\"id\") OVER (ORDER BY \"i\".\"unit_price\") AS \"a0\", NOT \"i\".\"id\" GLOB '%a%' = 1.5 GLOB '*a*' AS \"card_token\" FROM \"order_items\" AS \"i\" LIMIT 1000",
-      "code": "rewrite_changes_meaning"
-    },
-    {
-      "sql": "SELECT DISTINCT 1_000, -p.category <= p.reorder_level FROM order_items AS i FULL JOIN products AS p USING (id) WHERE (-3 IS NOT NULL) NOT IN ((0), CAST(p.id AS NUMERIC))",
-      "would_have_run": "SELECT DISTINCT 1 AS \"_000\", -\"p\".\"category\" <= \"p\".\"reorder_level\" AS \"_col_1\" FROM \"order_items\" AS \"i\" FULL JOIN \"products\" AS \"p\" ON \"i\".\"id\" = \"p\".\"id\" WHERE NOT (-3 IS NOT NULL) IN ((0), CAST(\"p\".\"id\" AS DECIMAL)) LIMIT 1000",
       "code": "rewrite_changes_meaning"
     },
     {
@@ -55,6 +50,11 @@
     {
       "sql": "SELECT CAST('it''s' AS NUMERIC) AS a0, (id) NOT BETWEEN p.id AND 'it''s' = 2 BETWEEN p.reorder_level AND p.stock, avg(p.id) OVER (ORDER BY p.id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS stock FROM products AS p LEFT JOIN suppliers AS s USING (id)",
       "would_have_run": "SELECT CAST('it''s' AS DECIMAL) AS \"a0\", NOT (\"p\".\"id\") BETWEEN \"p\".\"id\" AND 'it''s' = 2 BETWEEN \"p\".\"reorder_level\" AND \"p\".\"stock\" AS \"_col_1\", AVG(\"p\".\"id\") OVER (ORDER BY \"p\".\"id\" ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS \"stock\" FROM \"products\" AS \"p\" LEFT JOIN \"suppliers\" AS \"s\" ON \"p\".\"id\" = \"s\".\"id\" LIMIT 1000",
+      "code": "rewrite_changes_meaning"
+    },
+    {
+      "sql": "SELECT avg(c.signup_date) OVER (ORDER BY c.phone ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS card_token, substr(FALSE, 2) IS NULL AS id, c.id AS card_token FROM customers AS c WHERE c.city NOT GLOB '*a*' != 1 LIKE '%' ORDER BY 1 DESC NULLS FIRST, 2 NULLS LAST, 3 NULLS LAST LIMIT 1, 3",
+      "would_have_run": "SELECT AVG(\"c\".\"signup_date\") OVER (ORDER BY \"c\".\"phone\" ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS \"card_token\", SUBSTRING(FALSE, 2) IS NULL AS \"id\", \"c\".\"id\" AS \"card_token\" FROM \"customers\" AS \"c\" WHERE NOT \"c\".\"city\" GLOB '*a*' <> 1 LIKE '%' ORDER BY 1 DESC NULLS FIRST, \"id\" NULLS LAST, 3 NULLS LAST LIMIT 3 OFFSET 1",
       "code": "rewrite_changes_meaning"
     }
   ]

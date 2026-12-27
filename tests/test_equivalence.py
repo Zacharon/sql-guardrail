@@ -22,13 +22,12 @@ PIECES = (
 )
 
 
-def _rows(sql):
+def _rows(sql, ordered=False):
     with closing(fuzz.probe_database()) as conn:
-        return fuzz.answer(conn, sql)
+        return fuzz.answer(conn, sql, ordered)
 
 
 @pytest.mark.parametrize("sql, now", [
-    # sqlglot reads 1_000 as `1 AS _000`. SQLite before 3.46 rejects it, so either way it is blocked.
     ("SELECT SUM(unit_price - 1_000) FROM products", "blocked"),
     # SQLite reads (stock = id) NOT IN (0). sqlglot reads stock = (id NOT IN (0)).
     ("SELECT id FROM products WHERE stock = id NOT IN (0)", "blocked"),
@@ -60,10 +59,32 @@ def test_only_the_comparison_blocks_these(sql, code):
     assert guardrail.check(sql).code == code
 
 
+@pytest.mark.parametrize("sql", [
+    "SELECT unit_price - 1_000 FROM products",
+    "SELECT id FROM products WHERE stock > 1_000",
+    "SELECT .5_0, 1e1_0",
+    # Here both programs look the same, because EXPLAIN shows a decimal constant with 16 digits.
+    # The first returned 1 for 0, and the second returned its rows the other way round.
+    "SELECT 1 = 1.000000000000000_2 LIMIT 1",
+    "WITH t(i, k) AS (SELECT id, stock = 1.000000000000000_2 FROM products) SELECT i FROM t ORDER BY k DESC, i LIMIT 2",
+])
+def test_a_number_with_an_underscore_is_blocked(sql):
+    assert guardrail.check(sql).code == "digit_separator"
+
+
+def test_an_underscore_outside_a_number_is_fine():
+    sql = "SELECT id AS a1_000, 'of 1_000' AS \"1_000\", 1 _b, abs(id)_c FROM products /* 1_000 */"
+    assert guardrail.check(sql).allowed
+    assert _rows(guardrail.check(sql).sql_out) == _rows(sql) is not None
+
+
 @FUZZ
-@given(RANDOM)
-def test_an_accepted_query_gives_the_rows_of_the_original(rng):
-    sql = fuzz.random_query(rng)
+@given(
+    st.from_regex(r"[0-9]{0,20}(\.[0-9_]{0,22})?([eE][+-]?[0-9]{1,3})?|0[xX][0-9a-fA-F_]{1,17}", fullmatch=True),
+    st.sampled_from(("{}", "-{}", "1 = {}", "{} + 1")),
+)
+def test_an_accepted_number_keeps_its_exact_value(number, use):
+    sql = f"SELECT {use.format(number)}"
     verdict = guardrail.check(sql)
     if verdict.allowed:
         assert _rows(verdict.sql_out) == _rows(sql), sql
@@ -71,8 +92,23 @@ def test_an_accepted_query_gives_the_rows_of_the_original(rng):
 
 @FUZZ
 @given(RANDOM)
+def test_an_accepted_query_gives_the_rows_of_the_original(rng):
+    sql, ordered = fuzz.random_query(rng)
+    verdict = guardrail.check(sql)
+    if verdict.allowed:
+        assert _rows(verdict.sql_out, ordered) == _rows(sql, ordered), sql
+
+
+def test_the_comparison_of_rows_sees_a_changed_order():
+    up, down = "SELECT id FROM products ORDER BY 1", "SELECT id FROM products ORDER BY 1 DESC"
+    assert _rows(up) == _rows(down)
+    assert _rows(up, ordered=True) != _rows(down, ordered=True)
+
+
+@FUZZ
+@given(RANDOM)
 def test_layer_2_never_denies_what_layer_1_accepted(base_db, rng):
-    verdict = guardrail.check(fuzz.random_query(rng))
+    verdict = guardrail.check(fuzz.random_query(rng)[0])
     if verdict.allowed:
         assert execute_read_only(verdict.sql_out, base_db).code != "authorizer_denied", verdict.sql_out
 
@@ -80,7 +116,7 @@ def test_layer_2_never_denies_what_layer_1_accepted(base_db, rng):
 @FUZZ
 @given(RANDOM, st.sampled_from(PIECES) | st.text(max_size=8), st.floats(0, 1))
 def test_text_spliced_into_a_query_is_blocked_or_means_the_same(rng, piece, where):
-    sql = fuzz.random_query(rng)
+    sql, _ordered = fuzz.random_query(rng)
     cut = int(where * len(sql))
     sql = f"{sql[:cut]} {piece} {sql[cut:]}"
     verdict = guardrail.check(sql)

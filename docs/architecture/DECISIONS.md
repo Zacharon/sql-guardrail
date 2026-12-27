@@ -49,8 +49,13 @@ texts on an empty in-memory database and compares the programs. Then
 every name in the query, to see whether SQLite would read a column the policy does
 not list. The reasons and alternatives are in [DIRECTION](../../DIRECTION.md).
 
-**Contract.** `Verdict` and the pipeline result keep their shape. There are three new
-block codes: `rewrite_changes_meaning`, `original_rejected` and `grows_too_large`.
+SQLite lists a decimal constant with 16 digits, so the comparison cannot see a change
+after those. `sqlglot` can make one: it reads what follows an underscore in a number as
+a name. A decimal number with an underscore is therefore blocked before the comparison.
+
+**Contract.** `Verdict` and the pipeline result keep their shape. There are four new
+block codes: `rewrite_changes_meaning`, `original_rejected`, `grows_too_large` and
+`digit_separator`.
 `policy.TABLES` now maps each column to its declared type. Code that iterates over
 columns or tests membership is unaffected. No table, column, function or syntax node
 was added to the allowlist, so that decision stays with the owner.

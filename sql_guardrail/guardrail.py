@@ -5,8 +5,8 @@ errors and bugs in this module (see `check`, which catches everything).
 
 The SQL that runs is rendered from the validated tree, never the input text.
 A comment or string trick in the input cannot reach the data, because only what
-this module validated ever runs. SQLite then confirms that the two mean the same
-(equivalence.py), so that the rewrite cannot change the answer.
+this module validated ever runs. SQLite then has to confirm that the two mean the
+same (equivalence.py), so that a rewrite with another answer is blocked.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from sqlglot.errors import OptimizeError, SqlglotError
 from sqlglot.generator import Generator
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import Scope, traverse_scope
+from sqlglot.tokens import TokenType
 
 from . import equivalence, policy
 
@@ -99,6 +100,7 @@ def check(sql: str, *, max_rows: int = policy.MAX_ROWS, compare: bool = True) ->
 
 def _validate(sql: str, max_rows: int, compare: bool) -> str:
     _check_text(sql)
+    _check_numbers(sql)
     tree = _parse_single(sql)
     if not isinstance(tree, ROOT_NODES):
         raise _Blocked(
@@ -136,6 +138,19 @@ def _check_text(sql: str) -> None:
                 "control_character",
                 f"SQL contains control, format or surrogate character U+{ord(char):04X}",
             )
+
+
+def _check_numbers(sql: str) -> None:
+    # SQLite reads 1_000 as 1000, sqlglot as 1 AS _000. Comparing the two programs shows
+    # that, unless the lost digits are tiny: EXPLAIN writes a decimal constant with 16
+    # digits, so 1.000000000000000_2 looks the same as 1.
+    try:
+        tokens = sqlglot.tokenize(sql, read=DIALECT)
+    except SqlglotError:
+        return  # _parse_single says what is wrong with the text
+    for token in tokens:
+        if token.token_type == TokenType.NUMBER and sql[token.end + 1 : token.end + 2] == "_":
+            raise _Blocked("digit_separator", "write numbers without underscores: 1000, not 1_000")
 
 
 def _parse_single(sql: str) -> exp.Expression:

@@ -1,8 +1,9 @@
 """Random queries that ask one question: did the rewrite change the answer?
 
 Each query runs twice against a small database, once as written and once as the
-guardrail rewrote it, and the rows are compared. Comparing rows is separate from
-the check under test, which compares compiled programs and never looks at rows.
+guardrail rewrote it, and the rows are compared, with their order if the query sets
+one. Comparing rows is separate from the check under test, which compares compiled
+programs and never looks at rows.
 
 The database holds only the allowed columns, plus the values that expose a
 changed meaning: NULLs, numbers stored as text, zeros, negatives and ties.
@@ -151,8 +152,12 @@ def _select(rng) -> tuple[str, int, list[str]]:
     return f"SELECT {distinct}{', '.join(items)} FROM {source}{where}", len(items), names
 
 
-def random_query(rng: random.Random) -> str:
-    """One read-only query. Most are valid SQLite. LIMIT only follows a complete ORDER BY."""
+def random_query(rng: random.Random) -> tuple[str, bool]:
+    """One read-only query, and whether it sets the order of its rows. Most are valid SQLite.
+
+    An ORDER BY always ends with every column, so only equal rows can change places.
+    LIMIT only follows such an ORDER BY.
+    """
     text, width, names = _select(rng)
     if _chance(rng, 0.1):
         for _ in range(1 + int(rng.random() * 2)):
@@ -162,14 +167,15 @@ def random_query(rng: random.Random) -> str:
                 names = []  # SQLite does not sort these by an expression.
     elif _chance(rng, 0.1):
         text = f"WITH w AS ({text}) SELECT * FROM w"
-    if _chance(rng, 0.3):
+    ordered = _chance(rng, 0.3)
+    if ordered:
         order = [f"{n}{_pick(rng, ('', ' DESC', ' NULLS LAST', ' DESC NULLS FIRST'))}" for n in range(1, width + 1)]
         if names and _chance(rng, 0.4):
             order.insert(0, _expression(rng, names, 1))
         text += f" ORDER BY {', '.join(order)}"
         if _chance(rng, 0.5):
             text += _pick(rng, (" LIMIT 3", " LIMIT 2 OFFSET 1", " LIMIT 1, 3"))
-    return text
+    return text, ordered
 
 
 def probe_database() -> sqlite3.Connection:
@@ -190,12 +196,16 @@ def probe_database() -> sqlite3.Connection:
     return conn
 
 
-def answer(conn: sqlite3.Connection, sql: str) -> list[str] | None:
-    """The rows in a comparable form, or None if SQLite gives an error."""
+def answer(conn: sqlite3.Connection, sql: str, ordered: bool = False) -> list[str] | None:
+    """The rows in a comparable form, or None if SQLite gives an error.
+
+    Without `ordered` the rows are sorted, because SQLite may return them in any order.
+    """
     try:
-        return sorted(repr(row) for row in conn.execute(sql).fetchmany(policy.MAX_ROWS))
+        rows = [repr(row) for row in conn.execute(sql).fetchmany(policy.MAX_ROWS)]
     except (sqlite3.Error, sqlite3.Warning):
         return None
+    return rows if ordered else sorted(rows)
 
 
 def run(count: int = 1000, seed: int = SEED) -> dict:
@@ -210,18 +220,18 @@ def run(count: int = 1000, seed: int = SEED) -> dict:
     full_schema.executescript(SCHEMA)
     full_schema.set_authorizer(make_authorizer(denials))
     for _ in range(count):
-        sql = random_query(rng)
-        expected = answer(conn, sql)
+        sql, ordered = random_query(rng)
+        expected = answer(conn, sql, ordered)
         checked = guardrail.check(sql)
         unchecked = checked if checked.allowed else guardrail.check(sql, compare=False)
         on["accepted"] += checked.allowed
         if checked.allowed:
-            on["changed"] += answer(conn, checked.sql_out) != expected
+            on["changed"] += answer(conn, checked.sql_out, ordered) != expected
             denials.clear()
             answer(full_schema, checked.sql_out)  # The tables are empty. Only the authorizer matters.
             refused_by_layer_2 += bool(denials)
         off["accepted"] += unchecked.allowed
-        rows = answer(conn, unchecked.sql_out) if unchecked.allowed else None
+        rows = answer(conn, unchecked.sql_out, ordered) if unchecked.allowed else None
         if rows is None or expected is None:  # An error is visible. Other rows are not.
             continue
         off["changed"] += rows != expected

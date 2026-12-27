@@ -9,7 +9,9 @@ stays read-only and returns a wrong number.
 So SQLite compiles both texts and the two programs must be identical. The same
 program gives the same answer whatever the rows are. Nothing runs: EXPLAIN only
 lists the program, and the database is a new, empty one in memory that holds the
-allowed tables and columns and nothing else.
+allowed tables and columns and nothing else. The list rounds one thing: a decimal
+constant, to 16 digits. sqlglot copies the digits of a number as they are, except
+after an underscore, and layer 1 blocks those before it gets here.
 
 The real tables can hold more, and this module does not know what. So the rewrite is
 compiled once more on tables with a decoy column for every name in the query. If
@@ -23,7 +25,7 @@ from contextlib import closing
 
 from . import policy
 
-# SQLite has two names for this one function, and sqlglot always writes the short one.
+# SQLite has two names for this one function, and sqlglot always writes the long one.
 _SAME_FUNCTION = ("substring(", "substr(")
 
 

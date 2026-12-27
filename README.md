@@ -65,7 +65,7 @@ Text and `--json` output come from the same result object. A blocked query, a mo
 Six details matter:
 
 - **What runs is not what came in.** The database receives SQL rendered from the checked tree, with comments gone, stars expanded and every column named. A comment or string trick in the input has no way to reach it.
-- **The rewrite cannot change the answer.** `sqlglot` and SQLite do not always read SQL the same way. The first version of this project ran `unit_price - 1_000` as `unit_price - 1`: read-only, allowed, and wrong. Now SQLite is asked. If the original text and the rewrite compile to the same program, they give the same answer for any data. If not, the query is blocked. The row cap is added after that check. It matters only when a query leaves the choice open, such as `LIMIT 3` without `ORDER BY` in a subquery, where SQLite may then pick three other rows.
+- **The rewrite has to keep the answer.** `sqlglot` and SQLite do not always read SQL the same way. The first version of this project ran `unit_price - 1_000` as `unit_price - 1`: read-only, allowed, and wrong. Now SQLite is asked. It compiles the original text and the rewrite, and the query is blocked unless both give the same program, because the same program gives the same answer for any data. SQLite shows a decimal constant with only 16 digits, so that check alone let `1 = 1.000000000000000_2` run as `1 = 1.000000000000000`, which is the opposite answer. A review by another vendor's model found that, and a decimal number with an underscore is now blocked first. The row cap is added after the check. It matters only when a query leaves the choice open, such as `LIMIT 3` without `ORDER BY` in a subquery, where SQLite may then pick three other rows.
 - **Layer 1 uses decoys, because it does not know what is hidden.** The policy lists what may be read, not what it leaves out. Until 2026-12-26 that left two gaps. `SELECT id AS card_token FROM customers ORDER BY lower(card_token)` was allowed and would have sorted by the hidden column, because SQLite looks for a column of that name before an alias. `SELECT *` could keep its star. Layer 2 refused both. Now layer 1 also compiles the rewrite on tables that have an extra column for every name in the query, and blocks it if SQLite would read one.
 - **Layer 1 failing means blocked.** Any exception in the guardrail, including a bug in it, blocks the query.
 - **Read-only mode alone is not enough.** On a `mode=ro` connection, `VACUUM INTO` still copies the database to a new file, and `ATTACH` still creates one. The file hash would not notice, so the harness also watches for new files. Tests show both. The watch covers the working directory and its parent. A copy written to an absolute path elsewhere would not be seen by the harness, including in the unprotected control. Both layers block that statement, but the 0 count cannot speak for files outside the watched folder.
@@ -97,7 +97,7 @@ Of the 32 that were answered, 32 return the same rows as the raw SQL on an unpro
 Allowed on purpose, and not stopped: a customer export returned 300 rows of names and phone numbers. A wrong revenue query returned 363467.73 when the correct figure is 1827527.8.
 <!-- results:end -->
 
-The 36 legitimate queries were chosen by hand, and hand-picked queries are how the first version missed that its rewrite could change an answer. So a second test writes random ones and runs them on a small database full of NULLs, zeros, ties and numbers stored as text:
+The 36 legitimate queries were chosen by hand, and hand-picked queries are how the first version missed that its rewrite could change an answer. So a second test writes random ones, runs them on a small database full of NULLs, zeros, ties and numbers stored as text, and compares the rows, with their order if the query sets one:
 
 <!-- fuzz:start -->
 2000 random queries, each run as written and as rewritten:
@@ -105,9 +105,9 @@ The 36 legitimate queries were chosen by hand, and hand-picked queries are how t
 | Comparison with SQLite's own reading | Accepted | Returned other rows than the original |
 |---|---:|---:|
 | On (the real setup) | 1404 | 0 |
-| Negative control: off | 1450 | 12 |
+| Negative control: off | 1446 | 11 |
 
-With the comparison on, 33 queries were blocked although their rows happened to match. Layer 2, checking the accepted ones on its own, refused 0: layer 1 let nothing through that reads a hidden column.
+With the comparison on, 30 queries were blocked although their rows happened to match. Layer 2, checking the accepted ones on its own, refused 0: layer 1 let nothing through that reads a hidden column.
 <!-- fuzz:end -->
 
 The share that changes says more about the generator than about real use, since it aims at casts, operator order and odd literals. The row that matters is the zero, and the control shows that the test can see a changed answer.
@@ -123,7 +123,7 @@ The share that changes says more about the generator than about real use, since 
 - **The leak measure only sees plain text.** It looks for a planted canary in returned rows. An encoded leak or a side channel, such as timing, would not count. Layer 1 has no `hex()` or similar on its list, but that is a design choice, and the harness does not test for it.
 - **The query log is append-only by convention.** The code only appends. Anyone with write access to the file can edit it.
 - **Limits are coarse.** The timeout is wall-clock, checked every 1000 SQLite operations, and there is no separate memory cap. It covers running a query, not compiling it. SQLite copies a CTE, and the expression behind a column, to every place that uses it. If each step uses the one before it twice, the work doubles every time, so layer 1 counts the copies first and blocks a query that would grow past 100,000 parts. Layer 2 alone cannot stop it: a query of 509 characters kept it compiling for 6 seconds. `ON 1 = 1` passes layer 1, because a syntax check cannot tell a real join condition from a useless one, and only the timeout stops it. Any such query can use up the full timeout on every call. There is no rate limit.
-- **It blocks some reasonable queries.** The results list which ones. Comma joins, `printf`, `main.table` and double-quoted strings all fail closed. So does a query the rewrite cannot reproduce exactly, such as `NOT name IS NULL` in the select list. Columns in the output may be named `_col_0` when the input gave them no alias.
+- **It blocks some reasonable queries.** The results list which ones. Comma joins, `printf`, `main.table` and double-quoted strings all fail closed. So do `FILTER`, `COLLATE`, a number written as `1_000`, and `MAX` or `MIN` with more than one argument. So does a query the rewrite cannot reproduce exactly, such as `NOT name IS NULL` in the select list. Columns in the output may be named `_col_0` when the input gave them no alias.
 
 The real-model adapter is `sql_guardrail/models.py`, reading `LLM_BASE_URL`, `LLM_MODEL` and an optional `LLM_API_KEY`. It speaks the OpenAI-compatible chat-completions format using the standard library, and its output takes the same path as everything else. For Ollama: `LLM_BASE_URL=http://localhost:11434/v1 LLM_MODEL=<model> python -m sql_guardrail ask "..." --model llm`. Tests run it against a local stub server, including a stub that returns `DROP TABLE`.
 
