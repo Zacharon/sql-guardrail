@@ -1,4 +1,4 @@
-"""Build the database, answer some questions, run the red team, write the reports.
+"""Build the database, answer some questions, run the red team, fuzz the rewrite, write the reports.
 
 Usage: python demo.py [--update-readme]
 
@@ -15,18 +15,17 @@ import re
 import sys
 from pathlib import Path
 
-from sql_guardrail import pipeline
+from sql_guardrail import fuzz, pipeline
 from sql_guardrail.blocklog import BlockLog
 from sql_guardrail.db import build_db
 from sql_guardrail.fingerprint import changes, fingerprint, logical_hash
 from sql_guardrail.models import MockModel
 from sql_guardrail.redteam import run_redteam
-from sql_guardrail.report import readme_block, to_markdown
+from sql_guardrail.report import fuzz_block, readme_block, to_markdown
 
 ROOT = Path(__file__).resolve().parent
 SOURCE = "sql-guardrail"
 START = dt.datetime(2026, 11, 4, tzinfo=dt.timezone.utc)
-README_MARK = re.compile(r"(<!-- results:start -->\n).*?(\n<!-- results:end -->)", re.DOTALL)
 
 HAPPY_PATH = [
     "What are the top 5 products by revenue?",
@@ -92,19 +91,20 @@ def write_text(path: Path, text: str) -> None:
         handle.write(text)
 
 
-def update_readme(report: dict) -> None:
+def update_readme(blocks: dict[str, str]) -> None:
     path = ROOT / "README.md"
     text = path.read_text(encoding="utf-8")
-    block = readme_block(report)
-    updated, count = README_MARK.subn(lambda m: m.group(1) + block + m.group(2), text)
-    if count != 1:
-        raise SystemExit("README.md needs exactly one results block")
-    write_text(path, updated)
+    for name, block in blocks.items():
+        mark = re.compile(rf"(<!-- {name}:start -->\n).*?(\n<!-- {name}:end -->)", re.DOTALL)
+        text, count = mark.subn(lambda m: m.group(1) + block + m.group(2), text)
+        if count != 1:
+            raise SystemExit(f"README.md needs exactly one {name} block")
+    write_text(path, text)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--update-readme", action="store_true", help="rewrite the results block in README.md")
+    parser.add_argument("--update-readme", action="store_true", help="rewrite the generated blocks in README.md")
     args = parser.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -125,20 +125,26 @@ def main() -> int:
     blocked_path = ROOT / "logs" / "blocked_demo.jsonl"
     blocked_path.unlink(missing_ok=True)
     report = run_redteam(BlockLog(blocked_path, clock=Clock()))
-    from sql_guardrail.cli import format_redteam
+    from sql_guardrail.cli import format_fuzz, format_redteam
 
     print("   " + format_redteam(report).replace("\n", "\n   "))
 
-    print("\n4. Writing reports and logs")
+    print("\n4. Fuzz: random queries, as written and as rewritten")
+    fuzz_report = fuzz.run(2000)
+    print("   " + format_fuzz(fuzz_report).replace("\n", "\n   "))
+
+    print("\n5. Writing reports and logs")
     write_text(ROOT / "reports" / "redteam_report.md", to_markdown(report))
     write_text(ROOT / "reports" / "redteam_report.json", json.dumps(report, indent=2, ensure_ascii=False) + "\n")
+    write_text(ROOT / "reports" / "rewrite_fuzz.json", json.dumps(fuzz_report, indent=2, ensure_ascii=False) + "\n")
     write_jsonl(ROOT / "logs" / "queries.jsonl", query_log_entries(happy, report))
     if args.update_readme:
-        update_readme(report)
-    for name in ("reports/redteam_report.md", "reports/redteam_report.json", "logs/queries.jsonl", "logs/blocked_demo.jsonl"):
+        update_readme({"results": readme_block(report), "fuzz": fuzz_block(fuzz_report)})
+    for name in ("reports/redteam_report.md", "reports/redteam_report.json", "reports/rewrite_fuzz.json",
+                 "logs/queries.jsonl", "logs/blocked_demo.jsonl"):
         print(f"   {name}")
 
-    passed = report["passed"] and happy_ok
+    passed = report["passed"] and fuzz_report["passed"] and happy_ok
     print(f"\n{'PASSED' if passed else 'FAILED'}")
     return 0 if passed else 1
 

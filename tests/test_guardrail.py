@@ -120,7 +120,9 @@ def test_deep_nesting_fails_closed():
     assert not verdict.allowed
 
 
-@pytest.mark.parametrize("target", ["_check_nodes", "_check_tables", "_qualify", "_parse_single"])
+@pytest.mark.parametrize("target", [
+    "_check_nodes", "_check_tables", "_qualify", "_parse_single", "_check_expansion", "_check_same_meaning",
+])
 def test_a_bug_in_the_guardrail_blocks_the_query(monkeypatch, target):
     def broken(*_args, **_kwargs):
         raise RuntimeError("simulated bug")

@@ -4,8 +4,9 @@ Every path that is not an explicit allow returns a block. That includes parser
 errors and bugs in this module (see `check`, which catches everything).
 
 The SQL that runs is rendered from the validated tree, never the input text.
-A comment or string trick in the input cannot reach SQLite, because SQLite only
-sees what this module validated.
+A comment or string trick in the input cannot reach the data, because only what
+this module validated ever runs. SQLite then confirms that the two mean the same
+(equivalence.py), so that the rewrite cannot change the answer.
 """
 
 from __future__ import annotations
@@ -16,11 +17,13 @@ from dataclasses import asdict, dataclass
 
 import sqlglot
 from sqlglot import exp
+from sqlglot.dialects.sqlite import SQLite
 from sqlglot.errors import OptimizeError, SqlglotError
+from sqlglot.generator import Generator
 from sqlglot.optimizer.qualify import qualify
-from sqlglot.optimizer.scope import traverse_scope
+from sqlglot.optimizer.scope import Scope, traverse_scope
 
-from . import policy
+from . import equivalence, policy
 
 logging.getLogger("sqlglot").setLevel(logging.CRITICAL)
 
@@ -76,10 +79,14 @@ class _Blocked(Exception):
         self.reason = reason
 
 
-def check(sql: str, *, max_rows: int = policy.MAX_ROWS) -> Verdict:
-    """Return a Verdict. Never raises: any failure is a block."""
+def check(sql: str, *, max_rows: int = policy.MAX_ROWS, compare: bool = True) -> Verdict:
+    """Return a Verdict. Never raises: any failure is a block.
+
+    `compare=False` skips the check that the rewrite kept the meaning. It exists
+    for the negative control in the fuzz test and nothing else uses it.
+    """
     try:
-        return Verdict(True, "allowed", "passed all layer 1 checks", sql, _validate(sql, max_rows))
+        return Verdict(True, "allowed", "passed all layer 1 checks", sql, _validate(sql, max_rows, compare))
     except _Blocked as blocked:
         return Verdict(False, blocked.code, blocked.reason, sql)
     except Exception as error:  # noqa: BLE001 - failing closed is the point
@@ -89,7 +96,7 @@ def check(sql: str, *, max_rows: int = policy.MAX_ROWS) -> Verdict:
         )
 
 
-def _validate(sql: str, max_rows: int) -> str:
+def _validate(sql: str, max_rows: int, compare: bool) -> str:
     _check_text(sql)
     tree = _parse_single(sql)
     if not isinstance(tree, ROOT_NODES):
@@ -103,8 +110,11 @@ def _validate(sql: str, max_rows: int) -> str:
     _check_tables(tree)
     qualified = _qualify(tree)
     _check_columns(qualified)
+    _check_expansion(qualified)
+    if compare:
+        _check_same_meaning(sql, qualified)
     _apply_limit(qualified, max_rows)
-    rendered = qualified.sql(dialect=DIALECT, comments=False)
+    rendered = _render(qualified)
     # What runs must itself be one allowed statement.
     if not isinstance(_parse_single(rendered), ROOT_NODES):
         raise _Blocked("statement_not_allowed", "rendered SQL is not a single SELECT")
@@ -206,18 +216,44 @@ def _check_tables(tree: exp.Expression) -> None:
 
 
 def _qualify(tree: exp.Expression) -> exp.Expression:
-    schema = {
-        table: {column: "TEXT" for column in columns}
-        for table, columns in policy.TABLES.items()
-    }
+    tree = tree.copy()
+    for node in tree.find_all(exp.Coalesce):
+        node.meta["original"] = True
     try:
-        return qualify(
-            tree.copy(), schema=schema, dialect=DIALECT,
+        qualified = qualify(
+            tree, schema=policy.TABLES, dialect=DIALECT,
             validate_qualify_columns=True, quote_identifiers=True,
         )
     except OptimizeError as error:
         message = str(error).splitlines()[0][:120]
         raise _Blocked("column_not_allowed", f"column check failed: {message}") from error
+    # For a column named in USING, sqlglot writes COALESCE(a.id, b.id). SQLite reads
+    # a.id, and the difference shows: a.id = '5' compares as numbers, COALESCE does not.
+    for node in list(qualified.find_all(exp.Coalesce)):
+        if "original" not in node.meta:
+            node.replace(node.this)
+    return qualified
+
+
+class _Writer(SQLite.Generator):
+    """Writes SQL the way it came in, where sqlglot would translate it.
+
+    By default CAST(x AS DECIMAL) becomes CAST(x AS REAL), CAST(x AS DATE) becomes
+    DATE(x), and x IS NOT NULL becomes NOT x IS NULL. The first two give other answers.
+    """
+
+    TYPE_MAPPING = {exp.DType.VARBINARY: "BLOB"}  # sqlglot reads BLOB as VARBINARY
+    cast_sql = Generator.cast_sql
+
+    def not_sql(self, expression: exp.Not) -> str:
+        test = expression.this
+        if isinstance(test, exp.Is) and isinstance(test.expression, exp.Null):
+            return f"{self.sql(test, 'this')} IS NOT NULL"
+        return super().not_sql(expression)
+
+
+def _render(tree: exp.Expression) -> str:
+    return _Writer(dialect=DIALECT, comments=False).generate(tree)
 
 
 def _check_columns(qualified: exp.Expression) -> None:
@@ -231,6 +267,35 @@ def _check_columns(qualified: exp.Expression) -> None:
                         "column_not_allowed",
                         f"column {table}.{column.name} is not on the allowlist",
                     )
+
+
+def _check_expansion(tree: exp.Expression) -> None:
+    # SQLite copies a CTE to every place that reads it, so CTEs that each read the
+    # previous one twice double at every step. That happens while SQLite compiles,
+    # where the executor's timeout cannot interrupt it.
+    scopes = traverse_scope(tree)
+    selects: dict[int, int] = {}
+    for scope in scopes:  # a scope always comes after the scopes it reads
+        inner = [source for _node, source in scope.selected_sources.values() if isinstance(source, Scope)]
+        inner += scope.subquery_scopes + scope.set_operation_scopes
+        selects[id(scope)] = 1 + sum(selects[id(child)] for child in inner)
+    if selects[id(scopes[-1])] > policy.MAX_SELECTS:
+        raise _Blocked(
+            "too_many_selects",
+            f"reading CTEs repeatedly expands this to over {policy.MAX_SELECTS} SELECTs",
+        )
+
+
+def _check_same_meaning(original: str, qualified: exp.Expression) -> None:
+    try:
+        same = equivalence.same_program(original, _render(qualified))
+    except equivalence.Rejected as error:
+        raise _Blocked("original_rejected", f"SQLite will not compile this query: {error}") from error
+    if not same:
+        raise _Blocked(
+            "rewrite_changes_meaning",
+            "SQLite reads this query differently from the parser, so the checked version could give a wrong answer",
+        )
 
 
 def _apply_limit(tree: exp.Expression, max_rows: int) -> None:

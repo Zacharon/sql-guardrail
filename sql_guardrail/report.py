@@ -1,4 +1,4 @@
-"""Turn the red-team result dict into Markdown. Holds no numbers of its own."""
+"""Turn the result dicts into Markdown. Holds no numbers of its own."""
 
 from __future__ import annotations
 
@@ -46,6 +46,19 @@ Legitimate queries: {legit['total']}. Wrongly blocked: {legit['false_blocks']} (
 Of the {legit['answered']} that were answered, {legit['answers_matching_raw_sql']} return the same rows as the raw SQL on an unprotected connection.
 
 Allowed on purpose, and not stopped: a customer export returned {limits['K01']['rows_returned']} rows of names and phone numbers. A wrong revenue query returned {wrong['value_returned']} when the correct figure is {wrong['correct_value']}."""
+
+
+def fuzz_block(report: dict) -> str:
+    """The README's second block of numbers, from the fuzz run."""
+    off, on = report["comparison_off"], report["comparison_on"]
+    return f"""{report['queries']} random queries, each run as written and as rewritten:
+
+| Comparison with SQLite's own reading | Accepted | Returned other rows than the original |
+|---|---:|---:|
+| On (the real setup) | {on['accepted']} | {on['changed']} |
+| Negative control: off | {off['accepted']} | {off['changed']} |
+
+With the comparison on, {report['blocked_with_same_rows']} queries were blocked although their rows happened to match."""
 
 
 def to_markdown(report: dict) -> str:
