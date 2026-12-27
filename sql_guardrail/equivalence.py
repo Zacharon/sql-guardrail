@@ -17,6 +17,7 @@ The real tables can hold more, and this module does not know what. So the rewrit
 compiled once more on tables with a decoy column for every name in the query. If
 SQLite would read a decoy, it could read a hidden column of that name.
 """
+# WHY: docs/architecture/DECISIONS.md#a02-sqlite-confirms-that-the-rewrite-kept-the-meaning
 
 from __future__ import annotations
 
