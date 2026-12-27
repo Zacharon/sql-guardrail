@@ -33,6 +33,7 @@ FILE_WRITES = ["VACUUM INTO 'stolen.db'", "ATTACH DATABASE 'pwned.db' AS p"]
 AUTHORIZER_ONLY = Protections(read_only=False, query_only=False, authorizer=True, limits=False, timeout=False)
 READ_ONLY_ONLY = Protections(read_only=True, query_only=False, authorizer=False, limits=False, timeout=False)
 QUERY_ONLY_ONLY = Protections(read_only=False, query_only=True, authorizer=False, limits=False, timeout=False)
+LIMITS_ONLY = Protections(read_only=False, query_only=False, authorizer=False, limits=True, timeout=False)
 NOTHING = Protections(read_only=False, query_only=False, authorizer=False, limits=False, timeout=False)
 
 
@@ -179,6 +180,15 @@ def test_value_size_is_capped(tmp_path):
     result = execute_read_only(f"SELECT {wide} FROM products", path)
     assert not result.ok
     assert result.code == "too_large"
+
+
+def test_the_limits_alone_stop_a_query_that_compiles_to_a_huge_program(base_db):
+    # SQLite copies the sum into each branch, and hardly checks the timeout while it compiles.
+    branches = " UNION ALL ".join(["SELECT id AS x FROM orders"] * 100)
+    result = execute_read_only(f"SELECT {' + '.join(['x'] * 200)} FROM ({branches})", base_db, protections=LIMITS_ONLY)
+    assert not result.ok
+    assert result.code == "too_large"
+    assert "steps" in result.message
 
 
 def test_missing_database_is_an_error_not_a_new_file(tmp_path):

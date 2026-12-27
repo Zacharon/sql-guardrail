@@ -44,11 +44,22 @@ covered in the [system map](SYSTEM_MAP.md).
 2026-12-26. `guardrail.check` renders the SQL that runs, so a difference between
 `sqlglot` and SQLite could change an answer without a block or an error. After its
 other checks, layer 1 now calls `equivalence.same_program`, which compiles both
-texts on an empty in-memory database and compares the programs. The reasons and
-alternatives are in [DIRECTION](../../DIRECTION.md).
+texts on an empty in-memory database and compares the programs. Then
+`equivalence.reads_a_decoy` compiles the rewrite on tables with an extra column for
+every name in the query, to see whether SQLite would read a column the policy does
+not list. The reasons and alternatives are in [DIRECTION](../../DIRECTION.md).
 
-**Contract.** `Verdict` and the pipeline result keep their shape. There are three new
-block codes: `rewrite_changes_meaning`, `original_rejected` and `too_many_selects`.
+SQLite lists a decimal constant with 16 digits, so the comparison cannot see a change
+after those. `sqlglot` can make one: it reads what follows an underscore in a number as
+a name. A decimal number with an underscore is therefore blocked before the comparison.
+
+SQLite can make a very long program from a short query. Both layers therefore set its own
+limit on program length (`policy.MAX_PROGRAM_STEPS`). Layer 1 reports it as
+`grows_too_large`, layer 2 as `too_large`.
+
+**Contract.** `Verdict` and the pipeline result keep their shape. There are four new
+block codes: `rewrite_changes_meaning`, `original_rejected`, `grows_too_large` and
+`digit_separator`.
 `policy.TABLES` now maps each column to its declared type. Code that iterates over
 columns or tests membership is unaffected. No table, column, function or syntax node
 was added to the allowlist, so that decision stays with the owner.
