@@ -213,7 +213,7 @@ def run(count: int = 1000, seed: int = SEED) -> dict:
     rng = random.Random(seed)
     conn = probe_database()
     off, on = Counter(accepted=0, changed=0), Counter(accepted=0, changed=0)
-    blocked_with_same_rows = refused_by_layer_2 = 0
+    blocked_with_same_rows = blocked_as_invalid = refused_by_layer_2 = 0
     caught = []
     denials: list[str] = []
     full_schema = sqlite3.connect(":memory:")
@@ -231,6 +231,8 @@ def run(count: int = 1000, seed: int = SEED) -> dict:
             answer(full_schema, checked.sql_out)  # The tables are empty. Only the authorizer matters.
             refused_by_layer_2 += bool(denials)
         off["accepted"] += unchecked.allowed
+        # The parser reads some text that SQLite rejects. The comparison blocks that too.
+        blocked_as_invalid += unchecked.allowed and not checked.allowed and expected is None
         rows = answer(conn, unchecked.sql_out, ordered) if unchecked.allowed else None
         if rows is None or expected is None:  # An error is visible. Other rows are not.
             continue
@@ -247,6 +249,7 @@ def run(count: int = 1000, seed: int = SEED) -> dict:
         "queries": count, "seed": seed,
         "comparison_off": dict(off), "comparison_on": dict(on),
         "blocked_with_same_rows": blocked_with_same_rows,
+        "blocked_as_invalid": blocked_as_invalid,
         "refused_by_layer_2": refused_by_layer_2,
         "shortest_caught": sorted(caught, key=lambda item: (len(item["sql"]), item["sql"]))[:8],
     }

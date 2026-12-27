@@ -95,8 +95,40 @@ def test_an_accepted_number_keeps_its_exact_value(number, use):
 def test_an_accepted_query_gives_the_rows_of_the_original(rng):
     sql, ordered = fuzz.random_query(rng)
     verdict = guardrail.check(sql)
+    assert verdict.code != "internal_error", sql
     if verdict.allowed:
         assert _rows(verdict.sql_out, ordered) == _rows(sql, ordered), sql
+
+
+def test_coalesce_can_order_a_union():
+    sql = "SELECT coalesce(name, 'x') FROM products UNION SELECT name FROM suppliers ORDER BY coalesce(name, 'x')"
+    verdict = guardrail.check(sql)
+    assert verdict.allowed, verdict.reason
+    assert _rows(verdict.sql_out, ordered=True) == _rows(sql, ordered=True) is not None
+
+
+def test_a_subquery_cannot_use_a_table_next_to_it():
+    # SQLite says that there is no such column. This is about the reason given, not about safety.
+    inner = "SELECT id FROM products WHERE id IN (SELECT x.id FROM orders)"
+    sql = f"SELECT y.id FROM ({inner}) AS y JOIN (SELECT id FROM orders) AS x ON x.id = y.id"
+    assert _rows(sql) is None
+    assert guardrail.check(sql).code == "column_not_allowed"
+
+
+@pytest.mark.parametrize("cte", [
+    "SELECT DISTINCT city FROM customers", "SELECT city FROM customers GROUP BY city",
+    "SELECT city FROM customers UNION SELECT country FROM suppliers", "SELECT city FROM customers LIMIT 5",
+])
+def test_both_layers_refuse_to_count_the_rows_of_some_ctes(cte, base_db):
+    # The README lists this as a reasonable query that is blocked. SQLite reports it as a read
+    # of a table with the CTE's name, and neither layer can tell that from a hidden table.
+    sql = f"WITH t AS ({cte}) SELECT COUNT(*) FROM t"
+    assert guardrail.check(sql).code == "original_rejected"
+    assert execute_read_only(sql, base_db).code == "authorizer_denied"
+    for works in (sql.replace("COUNT(*)", "COUNT(city)"), f"SELECT COUNT(*) FROM ({cte})",
+                  "WITH t AS (SELECT city FROM customers) SELECT COUNT(*) FROM t"):
+        assert guardrail.check(works).allowed
+        assert execute_read_only(works, base_db).ok
 
 
 def test_the_comparison_of_rows_sees_a_changed_order():
@@ -136,6 +168,8 @@ def test_the_fuzzer_sees_changed_answers_when_the_comparison_is_off():
     assert report["comparison_on"]["changed"] == 0
     assert report["comparison_on"]["accepted"] > 150
     assert report["passed"]
+    blocked = report["comparison_off"]["accepted"] - report["comparison_on"]["accepted"]
+    assert blocked == sum(report[why] for why in ("blocked_with_same_rows", "blocked_as_invalid")) + report["comparison_off"]["changed"]
 
 
 def test_the_policy_declares_the_types_of_the_real_database(base_db):
@@ -197,9 +231,18 @@ def test_a_decoy_shows_what_a_rewrite_could_read(sql):
     assert not equivalence.reads_a_decoy('SELECT "customers"."id" AS "card_token" FROM "customers"', {"card_token"})
 
 
-def _doubling_ctes(levels):
+def _refused_quickly(sql):
+    """The reason. Counts processor time, so that a busy machine does not fail the test."""
+    started = time.thread_time()
+    verdict = guardrail.check(sql)
+    assert verdict.code == "grows_too_large"
+    assert time.thread_time() - started < 2
+    return verdict.reason
+
+
+def _doubling_ctes(levels, select="COUNT(x) AS n", where=""):
     steps = [f"a{n} AS (SELECT x FROM a{n - 1} UNION ALL SELECT x FROM a{n - 1})" for n in range(1, levels + 1)]
-    return f"WITH a0 AS (SELECT 1 AS x), {', '.join(steps)} SELECT COUNT(x) AS n FROM a{levels}"
+    return f"WITH a0 AS (SELECT id AS x FROM orders), {', '.join(steps)} SELECT {select} FROM a{levels}{where}"
 
 
 def _doubling_columns(levels):
@@ -240,10 +283,31 @@ def _doubling_aliases(levels):
 def test_a_query_that_grows_when_it_is_compiled_is_blocked_first(sql):
     # Each step doubles the work and no timeout can interrupt it. The sizes are small
     # enough that this test fails, and does not hang, if the check breaks.
-    started = time.monotonic()
-    verdict = guardrail.check(sql)
-    assert verdict.code == "grows_too_large"
-    assert time.monotonic() - started < 1
+    assert "copied" in _refused_quickly(sql)  # The estimate said so. SQLite was not asked.
+
+
+@pytest.mark.parametrize("sql", [
+    _doubling_ctes(8, select=" + ".join(["x"] * 100)),
+    _doubling_ctes(8, select=", ".join(["x"] * 100)),
+    _doubling_ctes(8, select="x", where=f" WHERE {' OR '.join(['x > 1'] * 100)}"),
+], ids=["a sum", "many columns", "conditions"])
+def test_sqlite_stops_when_the_outer_query_is_copied_into_each_branch_of_a_union(sql):
+    # The estimate does not count these copies.
+    assert "steps" in _refused_quickly(sql)
+
+
+def test_sqlite_stops_at_the_step_limit_and_not_far_below_it():
+    # The messages name this number, so it has to be the one where SQLite really stops.
+    def steps(branches):
+        sql = " UNION ALL ".join([f"SELECT {', '.join(['id + 1'] * 10)} FROM orders"] * branches)
+        with closing(equivalence._empty_database()) as conn:
+            return len(conn.execute(f"EXPLAIN {sql}").fetchall())
+
+    limit = policy.MAX_PROGRAM_STEPS
+    each = steps(2) - steps(1)
+    assert steps(int(0.75 * limit / each)) > 0.7 * limit
+    with pytest.raises(MemoryError):
+        steps(int(1.05 * limit / each))
 
 
 def test_a_star_cannot_hide_a_query_that_grows():

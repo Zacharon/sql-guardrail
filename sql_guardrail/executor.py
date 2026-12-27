@@ -6,7 +6,7 @@ are separate switches so that tests can prove each one alone:
 - read_only: open the file with mode=ro
 - query_only: PRAGMA query_only=ON
 - authorizer: sqlite3 set_authorizer, default deny
-- limits: no attached databases, capped value size
+- limits: no attached databases, capped value size and program length
 - timeout: progress handler with a wall-clock deadline
 """
 
@@ -75,6 +75,7 @@ def connect(db_path: str | Path, protections: Protections, denials: list[str]) -
     if protections.limits:
         conn.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
         conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, policy.MAX_VALUE_BYTES)
+        conn.setlimit(sqlite3.SQLITE_LIMIT_VDBE_OP, policy.MAX_PROGRAM_STEPS)
     if protections.authorizer:
         conn.set_authorizer(make_authorizer(denials))
     return conn
@@ -110,6 +111,9 @@ def execute_read_only(
             True, "ok", columns=columns, rows=[list(row) for row in fetched[:max_rows]],
             truncated=len(fetched) > max_rows, denials=denials,
         )
+    except MemoryError:  # This is also how SQLite reports a program over the limit.
+        message = f"needs more than {policy.MAX_PROGRAM_STEPS} steps, or too much memory"
+        return ExecResult(False, "too_large", message, denials=denials)
     except Exception as error:  # noqa: BLE001 - any failure here means no result, never a retry
         return ExecResult(False, _classify(error, denials, timed_out[0]), str(error), denials=denials)
     finally:

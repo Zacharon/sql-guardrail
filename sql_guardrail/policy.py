@@ -38,5 +38,9 @@ MAX_SQL_CHARS = 4000
 MAX_JOINS = 4
 MAX_PARTS_WRITTEN = 10_000  # in the rewritten query, with each alias written out
 MAX_PARTS_COMPILED = 100_000  # after SQLite copies each CTE and column to where it is used
+# In the program SQLite makes of a query. SQLite doubles its room for one, from 42 steps
+# up, and stops when the next size is over the limit. So this is 42 * 2**7: with 10,000
+# it would stop at the same place, and the messages would name the wrong number.
+MAX_PROGRAM_STEPS = 5_376
 TIMEOUT_SECONDS = 1.0
 MAX_VALUE_BYTES = 1_000_000

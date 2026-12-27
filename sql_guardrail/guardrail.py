@@ -91,6 +91,9 @@ def check(sql: str, *, max_rows: int = policy.MAX_ROWS, compare: bool = True) ->
         return Verdict(True, "allowed", "passed all layer 1 checks", sql, _validate(sql, max_rows, compare))
     except _Blocked as blocked:
         return Verdict(False, blocked.code, blocked.reason, sql)
+    except equivalence.TooLong:
+        reason = f"SQLite needs more than {policy.MAX_PROGRAM_STEPS} steps for this query, or too much memory"
+        return Verdict(False, "grows_too_large", reason, sql)
     except Exception as error:  # noqa: BLE001 - failing closed is the point
         return Verdict(
             False, "internal_error",
@@ -256,8 +259,10 @@ def _qualify(tree: exp.Expression) -> exp.Expression:
     # for FULL JOIN only. It reads b.id for RIGHT JOIN and a.id for the others, and the
     # difference shows: a.id = '5' compares as numbers, COALESCE does not.
     for node in list(qualified.find_all(exp.Coalesce)):
+        if "original" in node.meta:
+            continue
         sides = {join.side for join in node.parent_select.args.get("joins") or ()}
-        if "original" not in node.meta and "FULL" not in sides:
+        if "FULL" not in sides:
             node.replace(node.expressions[-1] if "RIGHT" in sides else node.this)
     for scope in traverse_scope(qualified):
         _write_out_order_by(scope)
@@ -324,6 +329,10 @@ def _check_growth(tree: exp.Expression) -> None:
     and a few hundred characters become millions of parts. The executor's timeout
     cannot interrupt that, because nothing is running yet. So the parts are counted
     here, without making the copies.
+
+    This is an estimate. SQLite makes other copies too, such as the outer query for each
+    branch of a UNION ALL that it reads. Those lengthen the program, and SQLite stops at
+    policy.MAX_PROGRAM_STEPS. The copies counted here come first, before there is a program.
     """
     written = 0  # parts in the whole query as sqlglot will write it
     sizes: dict[int, int] = {}  # parts SQLite compiles for each query, by the query's id()
@@ -333,7 +342,9 @@ def _check_growth(tree: exp.Expression) -> None:
         while scope:
             source = scope.sources.get(column.table)
             if source:
-                columns = returned[id(source.expression)] if isinstance(source, Scope) else []
+                # A source that has not been counted is a table further on in the same FROM.
+                # SQL has no way to use its columns here, and the next step blocks the query.
+                columns = returned.get(id(source.expression), []) if isinstance(source, Scope) else []
                 return max((size for name, size in columns if name == column.name), default=1)
             scope = scope.parent  # a subquery can use the columns of the query around it
         return 1

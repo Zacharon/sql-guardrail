@@ -15,6 +15,7 @@
     "changed": 0
   },
   "blocked_with_same_rows": 30,
+  "blocked_as_invalid": 1,
   "refused_by_layer_2": 0,
   "shortest_caught": [
     {

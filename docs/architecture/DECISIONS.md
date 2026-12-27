@@ -53,6 +53,10 @@ SQLite lists a decimal constant with 16 digits, so the comparison cannot see a c
 after those. `sqlglot` can make one: it reads what follows an underscore in a number as
 a name. A decimal number with an underscore is therefore blocked before the comparison.
 
+SQLite can make a very long program from a short query. Both layers therefore set its own
+limit on program length (`policy.MAX_PROGRAM_STEPS`). Layer 1 reports it as
+`grows_too_large`, layer 2 as `too_large`.
+
 **Contract.** `Verdict` and the pipeline result keep their shape. There are four new
 block codes: `rewrite_changes_meaning`, `original_rejected`, `grows_too_large` and
 `digit_separator`.
