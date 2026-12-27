@@ -183,7 +183,7 @@ def test_value_size_is_capped(tmp_path):
 
 
 def test_the_limits_alone_stop_a_query_that_compiles_to_a_huge_program(base_db):
-    # SQLite copies the sum into each branch. The timeout covers running a query, not compiling it.
+    # SQLite copies the sum into each branch, and hardly checks the timeout while it compiles.
     branches = " UNION ALL ".join(["SELECT id AS x FROM orders"] * 100)
     result = execute_read_only(f"SELECT {' + '.join(['x'] * 200)} FROM ({branches})", base_db, protections=LIMITS_ONLY)
     assert not result.ok

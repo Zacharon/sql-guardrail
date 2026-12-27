@@ -58,7 +58,7 @@ def fuzz_block(report: dict) -> str:
 | On (the real setup) | {on['accepted']} | {on['changed']} |
 | Negative control: off | {off['accepted']} | {off['changed']} |
 
-With the comparison on, {report['blocked_with_same_rows']} queries were blocked although their rows happened to match, and {report['blocked_as_invalid']} that SQLite refuses as written. Layer 2, checking the accepted ones on its own, refused {report['refused_by_layer_2']}: layer 1 let nothing through that reads a hidden column."""
+With the comparison on, {report['blocked_with_same_rows']} queries were blocked although their rows happened to match, and {report['blocked_with_an_error']} for which SQLite gives an error. Layer 2, checking the accepted ones on its own, refused {report['refused_by_layer_2']}: layer 1 let nothing through that reads a hidden column."""
 
 
 def to_markdown(report: dict) -> str:

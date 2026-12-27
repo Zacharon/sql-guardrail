@@ -327,8 +327,8 @@ def _check_growth(tree: exp.Expression) -> None:
     each place that reads it, and the expression behind a column to each place that
     uses it. If every step uses the step before it twice, the size doubles each time,
     and a few hundred characters become millions of parts. The executor's timeout
-    cannot interrupt that, because nothing is running yet. So the parts are counted
-    here, without making the copies.
+    is no help, because SQLite hardly checks it while it compiles. So the parts are
+    counted here, without making the copies.
 
     This is an estimate. SQLite makes other copies too, such as the outer query for each
     branch of a UNION ALL that it reads. Those lengthen the program, and SQLite stops at

@@ -106,7 +106,7 @@ def format_fuzz(report: dict) -> str:
              f"{'off':<12}{off['accepted']:>9}{off['changed']:>16}",
              f"{'on':<12}{on['accepted']:>9}{on['changed']:>16}", "",
              f"Blocked although the rows matched: {report['blocked_with_same_rows']}",
-             f"Blocked because SQLite refuses the original: {report['blocked_as_invalid']}", "", "Shortest queries caught:"]
+             f"Blocked, and SQLite gives an error: {report['blocked_with_an_error']}", "", "Shortest queries caught:"]
     lines += [f"  {item['sql']}" for item in report["shortest_caught"]]
     lines += ["", "PASSED" if report["passed"] else "FAILED"]
     return "\n".join(lines)

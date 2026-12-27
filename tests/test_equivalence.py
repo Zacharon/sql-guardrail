@@ -28,7 +28,7 @@ def _rows(sql, ordered=False):
 
 
 @pytest.mark.parametrize("sql, now", [
-    ("SELECT SUM(unit_price - 1_000) FROM products", "blocked"),
+    ("SELECT unit_price - 1_000 FROM products", "blocked"),
     # SQLite reads (stock = id) NOT IN (0). sqlglot reads stock = (id NOT IN (0)).
     ("SELECT id FROM products WHERE stock = id NOT IN (0)", "blocked"),
     ("SELECT CAST(SUM(stock) AS DECIMAL) / COUNT(*) FROM products", "answered"),
@@ -51,6 +51,7 @@ def test_queries_whose_answer_the_first_version_changed(sql, now):
 
 @pytest.mark.parametrize("sql, code", [
     ("SELECT id FROM products WHERE stock = id NOT IN (0)", "rewrite_changes_meaning"),
+    ("SELECT name, name AS product FROM products ORDER BY name", "rewrite_changes_meaning"),  # The same rows.
     ("SELECT * EXCEPT (id) FROM products", "original_rejected"),
     ("SELECT\u00a0name FROM products", "original_rejected"),
 ])
@@ -168,8 +169,27 @@ def test_the_fuzzer_sees_changed_answers_when_the_comparison_is_off():
     assert report["comparison_on"]["changed"] == 0
     assert report["comparison_on"]["accepted"] > 150
     assert report["passed"]
-    blocked = report["comparison_off"]["accepted"] - report["comparison_on"]["accepted"]
-    assert blocked == sum(report[why] for why in ("blocked_with_same_rows", "blocked_as_invalid")) + report["comparison_off"]["changed"]
+
+
+def test_the_fuzz_report_counts_every_query_once(monkeypatch):
+    # The rows as written and as rewritten, and whether the comparison lets the query through.
+    # None is an error.
+    cases = {
+        "same": (["1"], ["1"], True), "other": (["1"], ["2"], True), "error": (["1"], None, True),
+        "blocked same": (["1"], ["1"], False), "blocked other": (["1"], ["2"], False),
+        "blocked, error as written": (None, ["1"], False), "blocked, error as rewritten": (["1"], None, False),
+    }
+    queries = iter(cases)
+    monkeypatch.setattr(fuzz, "random_query", lambda rng: (next(queries), False))
+    monkeypatch.setattr(guardrail, "check", lambda sql, compare=True: guardrail.Verdict(
+        cases[sql][2] or not compare, "code", "reason", sql, f"rewritten {sql}"))
+    monkeypatch.setattr(fuzz, "answer", lambda conn, sql, ordered=False: cases[sql.removeprefix("rewritten ")][sql not in cases])
+    report = fuzz.run(len(cases))
+    assert report["comparison_on"] == {"accepted": 3, "changed": 1, "unchanged": 1, "errors": 1}
+    assert report["comparison_off"] == {"accepted": 7, "changed": 2, "unchanged": 2, "errors": 3}
+    assert (report["blocked_with_same_rows"], report["blocked_with_an_error"]) == (1, 2)
+    assert [item["sql"] for item in report["shortest_caught"]] == ["blocked other"]
+    assert not report["passed"]
 
 
 def test_the_policy_declares_the_types_of_the_real_database(base_db):
@@ -281,8 +301,8 @@ def _doubling_aliases(levels):
     f"SELECT {' + '.join(['big'] * 300)} FROM (SELECT {' + '.join(['id'] * 300)} AS big FROM orders)",
 ], ids=["ctes", "columns", "columns in a subquery", "columns of a union", "aliases", "a long alias", "a long column"])
 def test_a_query_that_grows_when_it_is_compiled_is_blocked_first(sql):
-    # Each step doubles the work and no timeout can interrupt it. The sizes are small
-    # enough that this test fails, and does not hang, if the check breaks.
+    # Each step doubles the work, and SQLite hardly checks a timeout while it compiles. The
+    # sizes are small enough that this test fails, and does not hang, if the check breaks.
     assert "copied" in _refused_quickly(sql)  # The estimate said so. SQLite was not asked.
 
 
@@ -297,7 +317,8 @@ def test_sqlite_stops_when_the_outer_query_is_copied_into_each_branch_of_a_union
 
 
 def test_sqlite_stops_at_the_step_limit_and_not_far_below_it():
-    # The messages name this number, so it has to be the one where SQLite really stops.
+    # The messages name this number, so SQLite has to stop near it. At 10,000 it would stop
+    # at little more than half.
     def steps(branches):
         sql = " UNION ALL ".join([f"SELECT {', '.join(['id + 1'] * 10)} FROM orders"] * branches)
         with closing(equivalence._empty_database()) as conn:

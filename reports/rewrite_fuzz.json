@@ -8,14 +8,18 @@
   "seed": 20261226,
   "comparison_off": {
     "accepted": 1446,
-    "changed": 11
+    "changed": 11,
+    "unchanged": 1434,
+    "errors": 1
   },
   "comparison_on": {
     "accepted": 1404,
-    "changed": 0
+    "changed": 0,
+    "unchanged": 1404,
+    "errors": 0
   },
   "blocked_with_same_rows": 30,
-  "blocked_as_invalid": 1,
+  "blocked_with_an_error": 1,
   "refused_by_layer_2": 0,
   "shortest_caught": [
     {

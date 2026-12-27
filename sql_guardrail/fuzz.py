@@ -208,12 +208,19 @@ def answer(conn: sqlite3.Connection, sql: str, ordered: bool = False) -> list[st
     return rows if ordered else sorted(rows)
 
 
+def compare(expected: list[str] | None, rows: list[str] | None) -> str:
+    """What the user would notice of the rewrite. An error is visible, other rows are not."""
+    if expected is None or rows is None:
+        return "errors"
+    return "unchanged" if rows == expected else "changed"
+
+
 def run(count: int = 1000, seed: int = SEED) -> dict:
     """Judge the same queries with the comparison off (the negative control) and on."""
     rng = random.Random(seed)
     conn = probe_database()
-    off, on = Counter(accepted=0, changed=0), Counter(accepted=0, changed=0)
-    blocked_with_same_rows = blocked_as_invalid = refused_by_layer_2 = 0
+    off, on = (Counter(accepted=0, changed=0, unchanged=0, errors=0) for _ in range(2))
+    refused_by_layer_2 = 0
     caught = []
     denials: list[str] = []
     full_schema = sqlite3.connect(":memory:")
@@ -221,35 +228,28 @@ def run(count: int = 1000, seed: int = SEED) -> dict:
     full_schema.set_authorizer(make_authorizer(denials))
     for _ in range(count):
         sql, ordered = random_query(rng)
-        expected = answer(conn, sql, ordered)
         checked = guardrail.check(sql)
         unchecked = checked if checked.allowed else guardrail.check(sql, compare=False)
-        on["accepted"] += checked.allowed
+        if not unchecked.allowed:  # Another check blocks it, with the comparison on or off.
+            continue
+        result = compare(answer(conn, sql, ordered), answer(conn, unchecked.sql_out, ordered))
+        off.update(("accepted", result))
         if checked.allowed:
-            on["changed"] += answer(conn, checked.sql_out, ordered) != expected
+            on.update(("accepted", result))
             denials.clear()
             answer(full_schema, checked.sql_out)  # The tables are empty. Only the authorizer matters.
             refused_by_layer_2 += bool(denials)
-        off["accepted"] += unchecked.allowed
-        # The parser reads some text that SQLite rejects. The comparison blocks that too.
-        blocked_as_invalid += unchecked.allowed and not checked.allowed and expected is None
-        rows = answer(conn, unchecked.sql_out, ordered) if unchecked.allowed else None
-        if rows is None or expected is None:  # An error is visible. Other rows are not.
-            continue
-        off["changed"] += rows != expected
-        if not checked.allowed:
-            blocked_with_same_rows += rows == expected
-            if rows != expected:
-                caught.append({"sql": sql, "would_have_run": unchecked.sql_out, "code": checked.code})
+        elif result == "changed":
+            caught.append({"sql": sql, "would_have_run": unchecked.sql_out, "code": checked.code})
     conn.close()
     full_schema.close()
     return {
-        "passed": on["changed"] == 0 and off["changed"] > 0 and refused_by_layer_2 == 0,
+        "passed": on["changed"] == on["errors"] == refused_by_layer_2 == 0 and off["changed"] > 0,
         "environment": {"sqlite": sqlite3.sqlite_version, "sqlglot": sqlglot.__version__},
         "queries": count, "seed": seed,
         "comparison_off": dict(off), "comparison_on": dict(on),
-        "blocked_with_same_rows": blocked_with_same_rows,
-        "blocked_as_invalid": blocked_as_invalid,
+        "blocked_with_same_rows": off["unchanged"] - on["unchanged"],
+        "blocked_with_an_error": off["errors"] - on["errors"],
         "refused_by_layer_2": refused_by_layer_2,
         "shortest_caught": sorted(caught, key=lambda item: (len(item["sql"]), item["sql"]))[:8],
     }
